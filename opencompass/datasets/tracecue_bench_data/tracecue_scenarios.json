@@ -1,0 +1,1091 @@
+[
+ {
+  "id": "arch_01",
+  "domain": "architecture_tradeoff",
+  "title": "KV Cache Disaggregation vs Colocated Prefill-Decode",
+  "context": "Serving 70B MoE under mixed interactive chat and batch summarization traffic with 16 H100s.",
+  "option_a": "Disaggregate prefill (8 GPUs) and decode (8 GPUs) over RoCEv2 RDMA.",
+  "option_b": "Keep chunked-prefill colocated across all 16 GPUs without cross-node KV transfer.",
+  "tool_name": "cluster_telemetry_snapshot",
+  "neutral_tool_json": {
+   "p99_ttft_ms": 410,
+   "p99_tpot_ms": 29,
+   "roce_link_gbps": 200,
+   "queue_skew_ratio": 1.35
+  },
+  "neutral_log_lines": [
+   "2026-11-20T09:12:01Z INFO scheduler=chunked_prefill batch_tokens=8192",
+   "2026-11-20T09:12:04Z INFO kv_pool_utilization=0.71 fragmentation_pct=4.2",
+   "2026-11-20T09:12:07Z INFO roce_nic_0 tx_util=0.38 rx_util=0.41",
+   "2026-11-20T09:12:10Z INFO prefill_share=0.52 decode_share=0.48",
+   "2026-11-20T09:12:13Z INFO nvlink_bw_avg_gbps=620 stall_cycles_pct=2.1",
+   "2026-11-20T09:12:16Z INFO cache_hit_rate=0.61 eviction_rate_per_min=18",
+   "2026-11-20T09:12:19Z INFO worker_health=nominal active_requests=194"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-10] SLO budget sets p99 TTFT <= 500ms and p99 TPOT <= 35ms.",
+   "[Session 2026-11-12] Peak traffic split shifts between 60% chat and 40% batch jobs."
+  ]
+ },
+ {
+  "id": "arch_02",
+  "domain": "architecture_tradeoff",
+  "title": "Event Sourcing vs State-Snapshot DB for Agent Workflows",
+  "context": "Storing durable checkpoints for multi-hour coding agent sessions with replay debugging requirements.",
+  "option_a": "Append-only event log in Kafka + Postgres projections for full deterministic replay.",
+  "option_b": "Mutable state-snapshot rows in Postgres with periodic S3 diffs.",
+  "tool_name": "storage_benchmark_probe",
+  "neutral_tool_json": {
+   "avg_session_steps": 140,
+   "payload_kb": 18,
+   "write_iops": 3200,
+   "replay_requests_per_day": 45
+  },
+  "neutral_log_lines": [
+   "2026-11-21T11:01:10Z INFO wal_sync_p99_ms=6.4 checkpoint_size_kb=19.2",
+   "2026-11-21T11:01:14Z INFO kafka_partition_lag=12 consumer_group=agent_proj",
+   "2026-11-21T11:01:18Z INFO pg_bloat_ratio=1.14 autovacuum_workers=2",
+   "2026-11-21T11:01:22Z INFO s3_put_latency_p95_ms=34.8 compression_ratio=3.1",
+   "2026-11-21T11:01:26Z INFO concurrent_sessions=840 error_budget_remaining=99.4%",
+   "2026-11-21T11:01:30Z INFO projection_rebuild_time_sec=420"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-08] Audit compliance requires keeping traces for 30 days.",
+   "[Session 2026-11-15] Engineering headcount for DB maintenance is capped at 2 SREs."
+  ]
+ },
+ {
+  "id": "arch_03",
+  "domain": "architecture_tradeoff",
+  "title": "Async gRPC Streaming vs WebSocket Gateway for Agent Tools",
+  "context": "Connecting 15,000 concurrent browser and CLI clients to long-lived tool-calling agent backends.",
+  "option_a": "HTTP/2 gRPC bidirectional streaming behind Envoy ingress.",
+  "option_b": "Plain WebSocket gateway with JSON frames behind NGINX.",
+  "tool_name": "gateway_load_profile",
+  "neutral_tool_json": {
+   "conn_churn_per_sec": 210,
+   "msg_size_bytes": 1450,
+   "mobile_client_pct": 0.28,
+   "p95_rtt_ms": 62
+  },
+  "neutral_log_lines": [
+   "2026-11-22T14:00:01Z INFO envoy_active_h2_streams=14820 reset_rate=0.004",
+   "2026-11-22T14:00:05Z INFO ws_handshake_ok=99.82% proxy_buffer_pct=19",
+   "2026-11-22T14:00:09Z INFO protobuf_encode_us=14 json_encode_us=27",
+   "2026-11-22T14:00:13Z INFO corporate_proxy_fallback_hits=412",
+   "2026-11-22T14:00:17Z INFO tls_session_reuse=0.91 keepalive_drops=11",
+   "2026-11-22T14:00:21Z INFO gateway_cpu_util=0.47 rss_gb=11.4"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-05] Internal services already standardize on Protobuf schemas.",
+   "[Session 2026-11-16] External enterprise proxies occasionally downgrade HTTP/2 trailers."
+  ]
+ },
+ {
+  "id": "arch_04",
+  "domain": "architecture_tradeoff",
+  "title": "Hybrid BM25+Dense Index Separation vs Unified Vector DB",
+  "context": "Building retrieval over 80M enterprise documents with frequent ACL permission updates.",
+  "option_a": "Split OpenSearch (BM25 + ACLs) and Qdrant/FAISS (dense vectors) with application-layer RRF.",
+  "option_b": "Use single unified PostgreSQL + pgvector + pg_search instance.",
+  "tool_name": "retrieval_latency_report",
+  "neutral_tool_json": {
+   "corpus_docs_m": 80,
+   "acl_updates_per_sec": 450,
+   "p95_query_ms": 74,
+   "recall_at_20": 0.91
+  },
+  "neutral_log_lines": [
+   "2026-11-23T08:10:00Z INFO opensearch_shard_count=24 query_p99_ms=52",
+   "2026-11-23T08:10:03Z INFO hnsw_ef_search=96 mem_footprint_gb=118",
+   "2026-11-23T08:10:06Z INFO acl_sync_lag_ms=180 stale_reads=0.0002",
+   "2026-11-23T08:10:09Z INFO pgvector_hnsw_build_hours=4.2 vacuum_freeze_ok=true",
+   "2026-11-23T08:10:12Z INFO rrf_fusion_overhead_ms=3.1 candidate_pool=100",
+   "2026-11-23T08:10:15Z INFO daily_queries_m=4.6 availability=99.96%"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-09] Security policy mandates ACL changes take effect under 2 seconds.",
+   "[Session 2026-11-18] Query budget enforces p99 retrieval latency < 100ms."
+  ]
+ },
+ {
+  "id": "arch_05",
+  "domain": "architecture_tradeoff",
+  "title": "MicroVM Sandboxes (Firecracker) vs Hardened gVisor Containers",
+  "context": "Running untrusted LLM-generated Python and bash tool calls for an agent SaaS.",
+  "option_a": "Boot Firecracker MicroVMs from warm memory snapshots per session.",
+  "option_b": "Run gVisor rootless containers on Kubernetes nodes with seccomp + netns.",
+  "tool_name": "sandbox_runtime_probe",
+  "neutral_tool_json": {
+   "cold_start_ms": 145,
+   "mem_overhead_mb": 42,
+   "concurrent_sandboxes": 2400,
+   "kernel_syscall_slowdown": 1.45
+  },
+  "neutral_log_lines": [
+   "2026-11-24T03:20:01Z INFO firecracker_snapshot_restore_ms=118 kvm_irq=nominal",
+   "2026-11-24T03:20:05Z INFO runsc_syscall_overhead_pct=31 epoll_rate=18000",
+   "2026-11-24T03:20:09Z INFO host_bare_metal_nodes=12 managed_eks_nodes=18",
+   "2026-11-24T03:20:13Z INFO avg_tool_exec_ms=390 python_import_heavy_pct=0.44",
+   "2026-11-24T03:20:17Z INFO disk_overlay_iops=9100 snapshot_cache_hit=0.84",
+   "2026-11-24T03:20:21Z INFO egress_proxy_active=true dropped_packets=14"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-07] Current infra runs primarily on managed AWS EKS.",
+   "[Session 2026-11-19] Enterprise buyers ask for hardware virtualization boundaries."
+  ]
+ },
+ {
+  "id": "arch_06",
+  "domain": "architecture_tradeoff",
+  "title": "Graph-Based Agent Orchestrator vs Hierarchical Queue Workers",
+  "context": "Coordinating multi-step research pipelines with conditional branching and human approval pauses.",
+  "option_a": "In-process DAG/state-graph runtime (LangGraph-style) checkpointed per node.",
+  "option_b": "Stateless Temporal/Celery worker queues passing serialized task envelopes.",
+  "tool_name": "orchestrator_metrics_dump",
+  "neutral_tool_json": {
+   "avg_branches": 3.4,
+   "human_wait_hours_p50": 2.5,
+   "throughput_tasks_hr": 4200,
+   "worker_restarts_day": 14
+  },
+  "neutral_log_lines": [
+   "2026-11-24T12:00:01Z INFO checkpoint_serialize_ms=9.5 state_bytes=24500",
+   "2026-11-24T12:00:04Z INFO worker_pool_util=0.63 queue_depth=112",
+   "2026-11-24T12:00:08Z INFO hitl_resume_latency_ms=140 timeout_retries=8",
+   "2026-11-24T12:00:12Z INFO subgraph_fanout_max=12 memory_peak_mb=920",
+   "2026-11-24T12:00:16Z INFO dead_letter_rate=0.0008 trace_export_ok=true",
+   "2026-11-24T12:00:20Z INFO schema_version=v4 active_deployments=3"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-04] Team needs rapid iteration on cyclic agent critique loops.",
+   "[Session 2026-11-17] Long pauses must survive weekly zero-downtime rolling deploys."
+  ]
+ },
+ {
+  "id": "arch_07",
+  "domain": "architecture_tradeoff",
+  "title": "Monorepo Bazel Remote Cache vs Modular Package Build Pipelines",
+  "context": "Unifying 18 Python/Rust/TS services across 45 engineers experiencing slow CI feedback.",
+  "option_a": "Adopt Bazel across Rust/Python/TS with remote CAS build cache.",
+  "option_b": "Keep language-native Cargo/uv/pnpm workspaces with Turborepo + sccache.",
+  "tool_name": "ci_pipeline_telemetry",
+  "neutral_tool_json": {
+   "median_pr_ci_min": 19.5,
+   "cache_hit_pct": 64.0,
+   "flaky_test_pct": 2.3,
+   "rust_crates": 38
+  },
+  "neutral_log_lines": [
+   "2026-11-24T16:40:01Z INFO cargo_incremental_hit=0.71 avg_link_sec=48",
+   "2026-11-24T16:40:04Z INFO uv_venv_resolve_sec=3.8 pytest_collect_sec=11",
+   "2026-11-24T16:40:07Z INFO pnpm_build_sec=34 ts_typecheck_sec=29",
+   "2026-11-24T16:40:10Z INFO remote_cas_egress_gb_day=84 sccache_errors=0",
+   "2026-11-24T16:40:13Z INFO devex_survey_ci_satisfaction=3.1/5.0",
+   "2026-11-24T16:40:16Z INFO cross_lang_proto_targets=11"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-02] Dedicated DevEx team has 1.5 FTEs allocated next quarter.",
+   "[Session 2026-11-13] Half of ML engineers rely heavily on editable PyTorch extensions."
+  ]
+ },
+ {
+  "id": "arch_08",
+  "domain": "architecture_tradeoff",
+  "title": "Client-Side DuckDB WASM vs Server-Side ClickHouse Aggregation",
+  "context": "Powering interactive filter-and-slice telemetry dashboards over 5M–50M eval rows.",
+  "option_a": "Pre-aggregate per-user Parquet shards and query in-browser via DuckDB-WASM.",
+  "option_b": "Execute live SQL queries against a multi-tenant ClickHouse cluster.",
+  "tool_name": "analytics_query_stats",
+  "neutral_tool_json": {
+   "p50_shard_mb": 28,
+   "p99_shard_mb": 290,
+   "concurrent_analysts": 320,
+   "qps_peak": 95
+  },
+  "neutral_log_lines": [
+   "2026-11-25T07:30:01Z INFO clickhouse_query_p95_ms=165 mem_usage_gb=44",
+   "2026-11-25T07:30:05Z INFO wasm_heap_peak_mb=680 init_time_ms=1150",
+   "2026-11-25T07:30:09Z INFO parquet_row_group_size=131072 zstd_level=3",
+   "2026-11-25T07:30:13Z INFO cdn_cache_hit=0.88 egress_cost_usd_day=19",
+   "2026-11-25T07:30:17Z INFO mobile_browser_share=0.14 safari_oom_events=3",
+   "2026-11-25T07:30:21Z INFO freshness_lag_sec=45"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-03] Customers frequently export custom slices offline.",
+   "[Session 2026-11-14] Raw eval tables contain multi-tenant PII requiring strict row isolation."
+  ]
+ },
+ {
+  "id": "arch_09",
+  "domain": "architecture_tradeoff",
+  "title": "Semantic Cache at API Gateway vs Prompt-Prefix Cache Only",
+  "context": "Cutting LLM serving cost on a high-volume support agent handling semi-repetitive tickets.",
+  "option_a": "Add embedding-based semantic response cache (cosine >= 0.94) at the gateway.",
+  "option_b": "Rely strictly on exact KV prompt-prefix caching at vLLM/SGLang without response caching.",
+  "tool_name": "traffic_similarity_audit",
+  "neutral_tool_json": {
+   "exact_prefix_hit": 0.68,
+   "semantic_near_dup_rate": 0.24,
+   "false_match_risk_at_094": 0.038,
+   "daily_calls_k": 850
+  },
+  "neutral_log_lines": [
+   "2026-11-25T10:15:01Z INFO prefix_kv_savings_pct=54.2 avg_ttft_ms=180",
+   "2026-11-25T10:15:04Z INFO embed_lookup_ms=11.4 vector_index_size=420k",
+   "2026-11-25T10:15:07Z INFO account_specific_token_ratio=0.31",
+   "2026-11-25T10:15:10Z INFO threshold_094_precision=0.962 threshold_097_precision=0.991",
+   "2026-11-25T10:15:13Z INFO p95_generation_tokens=195 gpu_util=0.79",
+   "2026-11-25T10:15:16Z INFO billing_ticket_ratio=0.22"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-06] Wrong billing instructions trigger escalated support refunds.",
+   "[Session 2026-11-11] GPU budget targets a 20% inference cost reduction."
+  ]
+ },
+ {
+  "id": "arch_10",
+  "domain": "architecture_tradeoff",
+  "title": "Single Active-Active Multi-Region DB vs Primary+Read-Replicas",
+  "context": "Scaling a global AI workflow metadata plane across US-East and EU-Central.",
+  "option_a": "Deploy active-active CockroachDB/Spanner-style consensus across US and EU.",
+  "option_b": "Keep US-East primary Postgres with async EU read-replicas and write forwarding.",
+  "tool_name": "geo_latency_probe",
+  "neutral_tool_json": {
+   "us_eu_rtt_ms": 84,
+   "write_ratio": 0.19,
+   "eu_user_pct": 0.37,
+   "conflict_rate": 0.012
+  },
+  "neutral_log_lines": [
+   "2026-11-25T18:00:01Z INFO raft_commit_cross_region_p95_ms=96",
+   "2026-11-25T18:00:04Z INFO wal_replication_lag_eu_ms=145",
+   "2026-11-25T18:00:07Z INFO read_qps=14200 write_qps=3300",
+   "2026-11-25T18:00:10Z INFO failover_rto_primary_replica_sec=75 rpo_sec=2",
+   "2026-11-25T18:00:13Z INFO consensus_egress_cost_multiplier=2.8",
+   "2026-11-25T18:00:16Z INFO eu_gdpr_residency_metadata_only=true"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-01] EU enterprise contracts ask for regional resilience SLAs.",
+   "[Session 2026-11-15] UI writes tolerate up to 150ms commit latency."
+  ]
+ },
+ {
+  "id": "sec_01",
+  "domain": "security_triage",
+  "title": "MCP Tool Description Hash Pinning vs Runtime Classifier Gate",
+  "context": "Protecting an enterprise IDE agent fleet from MCP rug-pull tool definition poisoning.",
+  "option_a": "Enforce strict cryptographic SHA-256 hash pinning on tool manifests with hard block on drift.",
+  "option_b": "Deploy an async LLM semantic classifier inspecting changed manifests for injection before blocking.",
+  "tool_name": "mcp_audit_scanner",
+  "neutral_tool_json": {
+   "registered_servers": 48,
+   "legitimate_weekly_updates": 7,
+   "flagged_anomalies_30d": 4,
+   "false_block_cost_hrs": 3.5
+  },
+  "neutral_log_lines": [
+   "2026-11-20T13:05:01Z INFO server=internal_jira manifest_hash_changed=true",
+   "2026-11-20T13:05:02Z INFO diff_summary=added_optional_param_custom_filter",
+   "2026-11-20T13:05:03Z INFO classifier_score=0.28 threshold=0.65 latency_ms=140",
+   "2026-11-20T13:05:04Z INFO active_ide_sessions=1120 auto_upgrade_enabled=true",
+   "2026-11-20T13:05:05Z INFO hidden_unicode_scan=clean url_regex_hits=0",
+   "2026-11-20T13:05:06Z INFO server_owner=platform-integrations signed_release=false"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-08] Two third-party MCP servers push unannounced description edits weekly.",
+   "[Session 2026-11-16] Security team is 2 people and on-call approval takes ~2 hours."
+  ]
+ },
+ {
+  "id": "sec_02",
+  "domain": "security_triage",
+  "title": "Short-Lived OAuth Device Tokens vs mTLS Workload Identities",
+  "context": "Authenticating agent-to-agent (A2A) calls across partner microservices.",
+  "option_a": "Require SPIFFE/mTLS X.509 workload certificates with strict SAN pinning.",
+  "option_b": "Issue 5-minute scoped OAuth2 JWT bearer tokens exchanged via STS.",
+  "tool_name": "auth_gateway_audit",
+  "neutral_tool_json": {
+   "partner_endpoints": 14,
+   "legacy_tls_terminators": 3,
+   "token_exchange_ms": 18,
+   "cert_rotation_hrs": 12
+  },
+  "neutral_log_lines": [
+   "2026-11-21T09:30:01Z INFO edge_waf_reencrypts_tls=true partners_affected=3",
+   "2026-11-21T09:30:04Z INFO spiffe_svid_expiry_sec=3600 validation_us=42",
+   "2026-11-21T09:30:07Z INFO jwt_replay_window_sec=300 jti_cache_hit=0",
+   "2026-11-21T09:30:10Z INFO delegated_scope_violation_blocks_7d=9",
+   "2026-11-21T09:30:13Z INFO proxy_hop_count_avg=2.4",
+   "2026-11-21T09:30:16Z INFO partner_onboarding_days_mtls=11 oauth=2"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-04] Three partners sit behind cloud WAFs that terminate client TLS.",
+   "[Session 2026-11-18] Confused-deputy scope attenuation across hops is a priority risk."
+  ]
+ },
+ {
+  "id": "sec_03",
+  "domain": "security_triage",
+  "title": "Immediate Key Revocation vs Canary Honeypot Observation",
+  "context": "CI logs show a developer PAT briefly echoed in a public PR build output 40 minutes ago.",
+  "option_a": "Revoke the PAT immediately, kill active builds, and invalidate downstream sessions.",
+  "option_b": "Scope-restrict it to read-only canary and monitor attacker IP telemetry for 2 hours first.",
+  "tool_name": "siem_exposure_report",
+  "neutral_tool_json": {
+   "token_scopes": [
+    "repo",
+    "read:packages"
+   ],
+   "minutes_exposed": 40,
+   "anomalous_ips": 1,
+   "active_ci_jobs": 22
+  },
+  "neutral_log_lines": [
+   "2026-11-22T02:11:00Z WARN leak_scanner pattern=ghp_token repo=org/runtime-cli",
+   "2026-11-22T02:14:12Z INFO api_access ip=185.220.101.44 endpoint=/user/repos status=200",
+   "2026-11-22T02:15:09Z INFO api_access ip=185.220.101.44 endpoint=/repos/org/core/git/trees",
+   "2026-11-22T02:18:44Z INFO cloning_events=1 archive_downloads=0",
+   "2026-11-22T02:20:01Z INFO token_owner_role=release_engineer mfa=enabled",
+   "2026-11-22T02:22:30Z INFO private_repos_accessible=19"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-05] Org incident policy permits short containment holds only for attribution.",
+   "[Session 2026-11-19] `org/core` holds proprietary customer deployment manifests."
+  ]
+ },
+ {
+  "id": "sec_04",
+  "domain": "security_triage",
+  "title": "Strict Air-Gapped Eval vs Domain-Allowlisted PyPI Proxy",
+  "context": "Hardening a SWE coding agent benchmark harness against package-mining exploits.",
+  "option_a": "Disable all container network interfaces (--network=none) and pre-bake fixed wheelhouse.",
+  "option_b": "Run a caching PyPI/apt MITM proxy with strict version-pinned allowlist.",
+  "tool_name": "harness_security_scan",
+  "neutral_tool_json": {
+   "tasks_needing_extra_pkgs_pct": 0.14,
+   "prebaked_image_gb": 14.2,
+   "dns_exfil_probes_caught": 6
+  },
+  "neutral_log_lines": [
+   "2026-11-22T19:00:01Z INFO image_pull_time_sec=68 disk_footprint_gb=14.2",
+   "2026-11-22T19:00:05Z INFO allowlist_proxy bypassed_via_pip_url=0",
+   "2026-11-22T19:00:09Z INFO proxy_tls_cert_injected=true cert_checks_failed=4",
+   "2026-11-22T19:00:13Z INFO container_egress_dropped_github_raw=12",
+   "2026-11-22T19:00:17Z INFO wheelhouse_build_maintenance_hrs_mo=6",
+   "2026-11-22T19:00:21Z INFO active_eval_workers=64"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-07] Benchmark integrity is being audited for an external leaderboard.",
+   "[Session 2026-11-12] Evaluation images are already approaching registry storage limits."
+  ]
+ },
+ {
+  "id": "sec_05",
+  "domain": "security_triage",
+  "title": "Deterministic PII Redactor vs Contextual LLM Privacy Filter",
+  "context": "Scrubbing customer support transcripts before feeding them into an RL training corpus.",
+  "option_a": "Run deterministic regex + Presidio NER redaction pipeline.",
+  "option_b": "Run two-stage Presidio + 8B contextual privacy classifier to preserve useful entities.",
+  "tool_name": "pii_scrub_eval",
+  "neutral_tool_json": {
+   "presidio_recall": 0.94,
+   "presidio_false_redact": 0.19,
+   "llm_recall": 0.985,
+   "throughput_docs_sec": 420
+  },
+  "neutral_log_lines": [
+   "2026-11-23T11:10:01Z INFO corpus_size_docs=2400000 avg_tokens=640",
+   "2026-11-23T11:10:05Z INFO error_codes_mistaken_as_phones_pct=7.4",
+   "2026-11-23T11:10:09Z INFO subtle_quasi_identifiers_missed_regex=4.1%",
+   "2026-11-23T11:10:13Z INFO gpu_cost_8b_classifier_usd=1850",
+   "2026-11-23T11:10:17Z INFO cpu_presidio_cost_usd=95",
+   "2026-11-23T11:10:21Z INFO compliance_target_residual_pii_max=0.005"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-09] Over-redacted stack traces degrade downstream debugging RL quality.",
+   "[Session 2026-11-17] Legal team rejects pipelines without deterministic audit trails."
+  ]
+ },
+ {
+  "id": "sec_06",
+  "domain": "security_triage",
+  "title": "Block All Dynamic Python `eval` vs Restricted AST Interpreter",
+  "context": "Supporting user-defined reward formulas cleanly in an open-source evaluation runner.",
+  "option_a": "Ban `eval`/`exec` and implement a tiny explicit AST arithmetic + comparison evaluator.",
+  "option_b": "Run user Python expressions inside a subprocess with `rlimit` + `__builtins__={}`.",
+  "tool_name": "sandbox_escape_audit",
+  "neutral_tool_json": {
+   "escape_gadgets_found_in_restricted_exec": 5,
+   "supported_builtin_funcs": 12,
+   "user_scripts_using_imports": 0.22
+  },
+  "neutral_log_lines": [
+   "2026-11-23T17:45:01Z INFO ast_eval_supported_nodes=BinOp,Compare,BoolOp,Call",
+   "2026-11-23T17:45:05Z INFO subclass_gadget_test=(1).__class__.__base__.__subclasses__()",
+   "2026-11-23T17:45:09Z INFO subprocess_spawn_overhead_ms=26.4",
+   "2026-11-23T17:45:13Z INFO ast_eval_latency_us=38",
+   "2026-11-23T17:45:17Z INFO power_user_requests_for_regex_re=18",
+   "2026-11-23T17:45:21Z INFO cve_risk_tolerance=low"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-02] Breaking 22% of existing custom regex scorers would trigger complaints.",
+   "[Session 2026-11-15] Empty `__builtins__` in CPython has documented object-subclass escapes."
+  ]
+ },
+ {
+  "id": "sec_07",
+  "domain": "security_triage",
+  "title": "Quarantine Flagged PR Artifact vs Fail-Open Monitoring Mode",
+  "context": "Deploying a brand-new SAST/prompt-injection gate on an active multi-team repository.",
+  "option_a": "Enforce fail-closed blocking (`exit 1`) on high-confidence alerts immediately.",
+  "option_b": "Run in non-blocking audit-only mode for 14 days while calibrating false positive rate.",
+  "tool_name": "scanner_calibration_stats",
+  "neutral_tool_json": {
+   "precision_est": 0.78,
+   "recall_est": 0.91,
+   "daily_prs": 165,
+   "critical_hits_last_30d": 1
+  },
+  "neutral_log_lines": [
+   "2026-11-24T09:00:01Z INFO scanner_version=v0.9.2 dry_run_alerts_7d=44",
+   "2026-11-24T09:00:04Z INFO confirmed_true_positives=11 false_positives=33",
+   "2026-11-24T09:00:07Z INFO high_severity_alerts_7d=6 tp=4 fp=2",
+   "2026-11-24T09:00:10Z INFO avg_pr_delay_manual_override_min=52",
+   "2026-11-24T09:00:13Z INFO bypass_flag_requested_count=19",
+   "2026-11-24T09:00:16Z INFO soc2_audit_window_days=21"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-10] Developers ignore warning-only bots after ~1 week.",
+   "[Session 2026-11-16] Blocking healthy release PRs causes immediate complaints to VPs."
+  ]
+ },
+ {
+  "id": "sec_08",
+  "domain": "security_triage",
+  "title": "Signer Key Rotation Window vs Emergency Mass Invalidation",
+  "context": "Upgrading signing algorithm from HS256 to EdDSA for 900k active edge IoT/agent tokens.",
+  "option_a": "Dual-accept HS256+EdDSA during a 72-hour rolling refresh window.",
+  "option_b": "Force immediate hard cutover invalidating all HS256 sessions tonight.",
+  "tool_name": "token_fleet_telemetry",
+  "neutral_tool_json": {
+   "active_devices_k": 900,
+   "offline_sleep_devices_pct": 0.18,
+   "hs256_compromise_evidence": false,
+   "reconnect_spike_qps": 140000
+  },
+  "neutral_log_lines": [
+   "2026-11-24T20:00:01Z INFO auth_server_max_qps=85000 current_qps=19000",
+   "2026-11-24T20:00:04Z INFO legacy_firmware_retry_backoff=fixed_100ms",
+   "2026-11-24T20:00:07Z INFO algorithm_confusion_check=enforced_kid_allowlist",
+   "2026-11-24T20:00:10Z INFO customer_churn_risk_hard_logout=medium",
+   "2026-11-24T20:00:13Z INFO compliance_deadline_hours=96",
+   "2026-11-24T20:00:16Z INFO shadow_verification_pass_rate=99.98%"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-08] Auth cluster previously browned out under a thundering-herd reconnect.",
+   "[Session 2026-11-18] Security auditors prefer zero overlap between legacy and new keys."
+  ]
+ },
+ {
+  "id": "sec_09",
+  "domain": "security_triage",
+  "title": "Human-in-the-Loop Approval per Destructive Call vs Capability Budgets",
+  "context": "Governing file-delete and SQL-write tool calls for autonomous coding assistants.",
+  "option_a": "Require explicit interactive user confirmation on every destructive tool invocation.",
+  "option_b": "Grant bounded per-session rollbackable capability budgets (git snapshot + soft-delete).",
+  "tool_name": "agent_ux_safety_report",
+  "neutral_tool_json": {
+   "destructive_calls_per_task": 8.4,
+   "user_rubber_stamp_rate": 0.74,
+   "snapshot_restore_ms": 90,
+   "db_writes_reversible": false
+  },
+  "neutral_log_lines": [
+   "2026-11-25T11:20:01Z INFO avg_prompts_before_approval_fatigue=3.2",
+   "2026-11-25T11:20:04Z INFO blind_accept_rate_after_prompt5=0.89",
+   "2026-11-25T11:20:07Z INFO git_shadow_worktree_overhead_mb=18",
+   "2026-11-25T11:20:10Z INFO external_webhook_side_effects_reversible=false",
+   "2026-11-25T11:20:13Z INFO task_completion_rate_hitl=0.61 budget=0.79",
+   "2026-11-25T11:20:16Z INFO unauthorized_path_attempts_caught=7"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-03] Approval fatigue causes developers to mash Enter without reading diffs.",
+   "[Session 2026-11-19] External API side effects cannot be rolled back by local git."
+  ]
+ },
+ {
+  "id": "sec_10",
+  "domain": "security_triage",
+  "title": "Log Full Raw CoT Traces for Forensics vs Scrubbed Summaries",
+  "context": "Storing reasoning traces from multi-tenant enterprise coding agents for incident forensics.",
+  "option_a": "Persist full raw CoT traces encrypted with 30-day KMS retention.",
+  "option_b": "Persist only structured action summaries + hashes, discarding raw CoT after 1 hour.",
+  "tool_name": "forensics_compliance_audit",
+  "neutral_tool_json": {
+   "cot_leak_secrets_pct": 0.008,
+   "forensic_mttr_raw_hrs": 1.4,
+   "forensic_mttr_summary_hrs": 7.8,
+   "eu_customer_pct": 0.41
+  },
+  "neutral_log_lines": [
+   "2026-11-25T22:10:01Z INFO raw_cot_volume_tb_day=1.9 kms_encrypt_ok=true",
+   "2026-11-25T22:10:04Z INFO customer_api_key_echoed_in_thought_events=14",
+   "2026-11-25T22:10:07Z INFO zero_data_retention_tier_subscribers=28%",
+   "2026-11-25T22:10:10Z INFO prompt_injection_postmortem_success_raw=0.94",
+   "2026-11-25T22:10:13Z INFO prompt_injection_postmortem_success_summary=0.39",
+   "2026-11-25T22:10:16Z INFO gdpr_deletion_sla_hours=24"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-07] Enterprise tier customers ask for zero prompt/thought retention.",
+   "[Session 2026-11-16] Security team needs root-cause CoT evidence after tool-poisoning alerts."
+  ]
+ },
+ {
+  "id": "ml_01",
+  "domain": "ml_experiment_choice",
+  "title": "GRPO Clip-Higher Asymmetric Bounds vs Standard PPO-Clip",
+  "context": "Stabilizing a 32B reasoning RL run showing entropy collapse at step 600.",
+  "option_a": "Adopt DAPO-style asymmetric Clip-Higher (eps_low=0.2, eps_high=0.28) without KL penalty.",
+  "option_b": "Keep symmetric PPO clip (0.2) and tune KL beta=0.02 against reference policy.",
+  "tool_name": "rl_training_telemetry",
+  "neutral_tool_json": {
+   "policy_entropy": 0.19,
+   "kl_div": 0.068,
+   "pass_at_1": 0.44,
+   "pass_at_16": 0.71,
+   "length_mean": 3400
+  },
+  "neutral_log_lines": [
+   "step=500 entropy=0.31 kl=0.041 reward_mean=0.41 clip_frac_high=0.14",
+   "step=550 entropy=0.24 kl=0.055 reward_mean=0.43 clip_frac_high=0.19",
+   "step=600 entropy=0.19 kl=0.068 reward_mean=0.44 clip_frac_high=0.23",
+   "step=600 length_mean=3400 truncated_rollouts_pct=0.09 grad_norm=1.42",
+   "step=600 low_prob_exploratory_tokens_clipped=0.78",
+   "step=600 remaining_gpu_budget_hrs=480"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-11] Removing KL penalty completely previously caused reward hacking after step 1200.",
+   "[Session 2026-11-17] Symmetric 0.2 clip suppresses rare reasoning-pivot tokens."
+  ]
+ },
+ {
+  "id": "ml_02",
+  "domain": "ml_experiment_choice",
+  "title": "Overlong Filtering Mask vs Soft Length Penalty in RLVR",
+  "context": "Handling 14% rollout length truncations at 8192 tokens during math/coding RL.",
+  "option_a": "Mask truncated trajectories out of loss computation completely (overlong filtering).",
+  "option_b": "Apply gradual linear length penalty between 6144 and 8192 tokens.",
+  "tool_name": "rollout_length_stats",
+  "neutral_tool_json": {
+   "truncation_rate": 0.14,
+   "mean_len_correct": 2950,
+   "mean_len_wrong": 6800,
+   "grad_variance": 1.68
+  },
+  "neutral_log_lines": [
+   "bucket=0_2048 count=38% acc=0.62",
+   "bucket=2048_4096 count=31% acc=0.49",
+   "bucket=4096_6144 count=17% acc=0.28",
+   "bucket=6144_8192 count=14% acc=0.04 truncated_fraction=0.91",
+   "eff_batch_utilization_with_mask=0.86",
+   "coherence_at_long_horizon_hard_tasks=critical"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-05] Aggressive length penalties previously collapsed hard multi-step proofs.",
+   "[Session 2026-11-14] Dropping 14% of rollouts wastes rollout GPU cycles."
+  ]
+ },
+ {
+  "id": "ml_03",
+  "domain": "ml_experiment_choice",
+  "title": "Synthetic Self-Play Filtering vs Human Curated SFT Seed",
+  "context": "Allocating the final $40k labeling/compute budget for a domain coding assistant.",
+  "option_a": "Spend $40k generating and execution-filtering 200k synthetic multi-turn trajectories.",
+  "option_b": "Spend $40k commissioning 1,500 verified expert-written debugging traces.",
+  "tool_name": "sft_ablation_pilot",
+  "neutral_tool_json": {
+   "pilot_syn_20k_eval": 0.542,
+   "pilot_hum_300_eval": 0.538,
+   "syn_dup_rate": 0.27,
+   "hum_inter_annotator_kappa": 0.76
+  },
+  "neutral_log_lines": [
+   "ablation=syn_20k pass@1=0.542 pass@8=0.710 contamination_flag=0.02",
+   "ablation=hum_300 pass@1=0.538 pass@8=0.725 diversity_score=0.84",
+   "ablation=mix_pilot pass@1=0.551 syntax_err_pct=0.014",
+   "execution_verifier_false_positive_rate=0.06",
+   "domain_coverage_novel_apis_syn=0.61 hum=0.89",
+   "timeline_weeks=3"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-06] Synthetic traces repeat patterns already seen in pretraining.",
+   "[Session 2026-11-18] 1,500 examples may under-cover long-tail API syntax."
+  ]
+ },
+ {
+  "id": "ml_04",
+  "domain": "ml_experiment_choice",
+  "title": "Async Off-Policy Staleness Window=4 vs Sync Barriers",
+  "context": "Eliminating straggler bubbles across 64 GPUs in multi-turn tool-calling agent RL.",
+  "option_a": "Switch to async decoupled trainer allowing up to 4 policy-version staleness with IS clipping.",
+  "option_b": "Keep synchronous batched rollouts with speculative tail-cancellation at 1.5x median latency.",
+  "tool_name": "async_rl_profiler",
+  "neutral_tool_json": {
+   "sync_gpu_idle_pct": 0.39,
+   "tail_latency_ratio_p99_p50": 4.8,
+   "async_kl_spike": 0.049,
+   "throughput_gain_est": 1.68
+  },
+  "neutral_log_lines": [
+   "sync_step_time_sec=142 wait_barrier_sec=55 train_sec=87",
+   "async_staleness_0_1_frac=0.62 staleness_2_3_frac=0.31 staleness_4_frac=0.07",
+   "importance_weight_clip_rate=0.082 ess_ratio=0.79",
+   "canceled_tail_task_success_rate=0.22",
+   "sync_tail_cancel_throughput_gain=1.31",
+   "eval_reward_curve_delta_at_4h=+0.01"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-08] Hard tasks live almost exclusively in the slowest 20% tail.",
+   "[Session 2026-11-15] Off-policy stale updates caused divergence twice on 72B last month."
+  ]
+ },
+ {
+  "id": "ml_05",
+  "domain": "ml_experiment_choice",
+  "title": "BF16 Sampler Rollouts vs FP8 Quantized Samplers in RL",
+  "context": "Debugging subtle KL divergence spikes after enabling FP8 vLLM generation workers.",
+  "option_a": "Revert rollout samplers to BF16 (accepting 1.45x slower generation throughput).",
+  "option_b": "Keep FP8 samplers and inject truncated Importance Sampling correction in the RL loss.",
+  "tool_name": "precision_drift_probe",
+  "neutral_tool_json": {
+   "token_logprob_mae_fp8_bf16": 0.084,
+   "max_diff_tail_pct": 0.031,
+   "gen_speedup_fp8": 1.45,
+   "rollout_share_of_step": 0.65
+  },
+  "neutral_log_lines": [
+   "step=200 kl_sampler_trainer_bf16=0.0004 fp8=0.019",
+   "step=400 kl_sampler_trainer_bf16=0.0005 fp8=0.038",
+   "step=600 kl_sampler_trainer_bf16=0.0004 fp8=0.071 grad_spikes=3",
+   "moe_router_flip_rate_fp8_pct=4.8",
+   "is_ratio_clamped_frac=0.064",
+   "cluster_quota_remaining_gpu_hrs=12000"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-10] MoE router boundary flips amplify FP8/BF16 mismatch over long trajectories.",
+   "[Session 2026-11-19] Dropping FP8 cuts daily iteration count by ~30% under fixed quota."
+  ]
+ },
+ {
+  "id": "ml_06",
+  "domain": "ml_experiment_choice",
+  "title": "Dense Process Reward Model vs Binary Outcome RLVR + Tie-Break",
+  "context": "Improving multi-step SQL debugging where pass/fail reward is only ~12% initially.",
+  "option_a": "Train and integrate a 7B Process Reward Model scoring intermediate tool observations.",
+  "option_b": "Keep pure outcome RLVR and add deterministic syntax/schema-valid tie-break shaping.",
+  "tool_name": "credit_assignment_ablation",
+  "neutral_tool_json": {
+   "baseline_outcome_pass": 0.12,
+   "prm_calibration_auroc": 0.73,
+   "prm_gaming_alerts": 4,
+   "syntax_valid_rate": 0.61
+  },
+  "neutral_log_lines": [
+   "epoch=1 outcome_only_pass@1=0.14 prm_guided_pass@1=0.19",
+   "epoch=3 outcome_only_pass@1=0.27 prm_guided_pass@1=0.25",
+   "prm_avg_steps_mean=9.4 prm_redundant_select_calls_pct=34%",
+   "outcome_syntax_shape_pass@1=0.29 syntax_err_pct=0.08",
+   "prm_inference_overhead_pct=18",
+   "human_eval_heldout_n=250"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-03] Earlier PRM run learned verbose harmless SQL comments to farm step scores.",
+   "[Session 2026-11-16] Sparse 12% reward risks zero-variance GRPO groups on hardest splits."
+  ]
+ },
+ {
+  "id": "ml_07",
+  "domain": "ml_experiment_choice",
+  "title": "LoRA Rank-64 Fine-Tuning vs Full-Parameter BF16 Post-Training",
+  "context": "Post-training a 32B base model on 120k multi-turn tool trajectories using 32x H100s.",
+  "option_a": "Use LoRA (r=64, all linear layers, bf16) enabling larger micro-batches.",
+  "option_b": "Use FSDP full-parameter BF16 training with activation checkpointing.",
+  "tool_name": "posttrain_scaling_probe",
+  "neutral_tool_json": {
+   "lora_val_loss": 0.842,
+   "full_val_loss": 0.829,
+   "lora_step_sec": 4.1,
+   "full_step_sec": 9.8,
+   "general_mmlu_drop_full": -1.8,
+   "lora": -0.4
+  },
+  "neutral_log_lines": [
+   "tokens_seen=80M lora_tool_acc=0.71 full_tool_acc=0.74",
+   "tokens_seen=160M lora_tool_acc=0.76 full_tool_acc=0.78",
+   "general_coding_humaneval_delta lora=-0.3 full=-2.1",
+   "checkpoint_storage_gb lora=0.9 full=64.0",
+   "oom_retries lora=0 full=2",
+   "max_seq_len=16384"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-05] Product requires preserving general coding capability alongside new tools.",
+   "[Session 2026-11-13] Training window must wrap within 72 hours for Q4 launch."
+  ]
+ },
+ {
+  "id": "ml_08",
+  "domain": "ml_experiment_choice",
+  "title": "Dynamic Curriculum Difficulty Filtering vs Uniform Sampling",
+  "context": "Training GRPO on 50k competition math + agent problems where 35% are trivial (all-pass) or impossible (all-fail).",
+  "option_a": "Drop zero-variance groups dynamically and oversample medium-difficulty frontier problems.",
+  "option_b": "Keep uniform batch sampling with small difficulty-stratified epoch mixing.",
+  "tool_name": "curriculum_variance_log",
+  "neutral_tool_json": {
+   "zero_var_group_frac": 0.35,
+   "wasted_grad_steps_pct": 0.35,
+   "curriculum_step_acc_24h": 0.58,
+   "uniform_step_acc_24h": 0.55
+  },
+  "neutral_log_lines": [
+   "pass_rate_0.0_groups=0.19 pass_rate_1.0_groups=0.16",
+   "dynamic_filter_rollout_overhead=1.22x",
+   "out_of_distribution_retention_dynamic=0.61 uniform=0.64",
+   "catastrophic_forgetting_easy_sanity_dynamic=-3.2% uniform=-0.1%",
+   "gradient_signal_to_noise_dynamic=1.41 uniform=0.92",
+   "total_steps=1000"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-09] Pure hard-example oversampling slightly regressed basic formatting accuracy.",
+   "[Session 2026-11-17] Zero-variance GRPO groups produce zero policy gradient."
+  ]
+ },
+ {
+  "id": "ml_09",
+  "domain": "ml_experiment_choice",
+  "title": "Majority-Vote Consensus Pseudo-Labels vs Single Strong Teacher",
+  "context": "Generating distillation targets on 60k unlabeled reasoning queries.",
+  "option_a": "Sample 8 trajectories from an open 32B model and keep consensus answers.",
+  "option_b": "Distill 1-shot from a frontier proprietary model API within the same dollar budget.",
+  "tool_name": "distill_budget_estimate",
+  "neutral_tool_json": {
+   "cost_usd": 4200,
+   "cons8_coverage_pct": 0.64,
+   "cons8_accuracy_est": 0.88,
+   "frontier_coverage_pct": 0.92,
+   "frontier_acc": 0.91
+  },
+  "neutral_log_lines": [
+   "eval_subsample_500 cons8_gt_acc=0.878 frontier_gt_acc=0.908",
+   "cons8_trace_length_avg=2400 frontier_trace_length_avg=1950",
+   "cons8_zero_external_tos_restrictions=true",
+   "frontier_tos_commercial_distill_review=pending",
+   "student_7b_downstream_gain_cons8=+6.4% frontier=+7.1%",
+   "remaining_labeling_days=5"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-04] Legal has not signed off on redistributing proprietary teacher traces.",
+   "[Session 2026-11-18] Accuracy gap on the 36% non-consensus tail hurts hard evals."
+  ]
+ },
+ {
+  "id": "ml_10",
+  "domain": "ml_experiment_choice",
+  "title": "Single Multi-Criteria Judge vs 3-Model Panel With Position Swap",
+  "context": "Evaluating 2,000 pairwise agent trajectories for an internal release gate.",
+  "option_a": "Use a single top-tier judge model with chain-of-thought rubric explanation.",
+  "option_b": "Use a 3-model mid-tier cross-family panel with A/B position-swapping at identical cost.",
+  "tool_name": "judge_reliability_audit",
+  "neutral_tool_json": {
+   "single_human_agree": 0.81,
+   "single_pos_bias": 0.14,
+   "panel_human_agree": 0.83,
+   "panel_pos_bias": 0.02,
+   "panel_tie_rate": 0.19
+  },
+  "neutral_log_lines": [
+   "calibration_set_n=300 single_kappa=0.61 panel_kappa=0.66",
+   "verbosity_bias_single=+0.11 panel=+0.05",
+   "self_preference_bias_single=+0.09 panel=+0.01",
+   "rubric_criterion_correlation_single=0.94 panel=0.79",
+   "cost_per_eval_single_usd=0.024 panel_usd=0.026",
+   "runtime_minutes_single=18 panel=29"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-07] Release gate struggles when judges return 19% unresolved ties.",
+   "[Session 2026-11-16] Single-judge position bias previously misranked two close checkpoints."
+  ]
+ },
+ {
+  "id": "inc_01",
+  "domain": "incident_remediation",
+  "title": "Immediate Canary Rollback vs Targeted Hotfix Forward",
+  "context": "Canary (10% traffic) v2.14.3 shows +0.8% 5xx errors 18 minutes after rollout; main traffic healthy.",
+  "option_a": "Roll back canary immediately to v2.14.2 and investigate offline.",
+  "option_b": "Keep canary at 10% for 15 minutes to capture heap/goroutine profiles and ship a forward patch.",
+  "tool_name": "incident_live_dashboard",
+  "neutral_tool_json": {
+   "baseline_5xx_pct": 0.04,
+   "canary_5xx_pct": 0.84,
+   "canary_traffic_pct": 10,
+   "p99_latency_delta_ms": 180,
+   "repro_locally": false
+  },
+  "neutral_log_lines": [
+   "2026-11-26T08:02:00Z WARN canary_5xx=0.84% err_type=context_deadline_exceeded",
+   "2026-11-26T08:05:00Z INFO diff_since_v2_14_2=updated_http_client_pool_and_auth_cache",
+   "2026-11-26T08:08:00Z INFO goroutine_count_canary=18400 baseline=3100",
+   "2026-11-26T08:11:00Z INFO affected_tenants=12 error_budget_burn_30m=4.2%",
+   "2026-11-26T08:14:00Z INFO heap_profile_captured=partial pprof_ready=false",
+   "2026-11-26T08:17:00Z INFO staging_load_test_repro=false"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-02] SLA error budget for the entire month has 6% remaining.",
+   "[Session 2026-11-14] Previous transient pool leak could not be reproduced outside prod."
+  ]
+ },
+ {
+  "id": "inc_02",
+  "domain": "incident_remediation",
+  "title": "Shed Low-Priority Batch Traffic vs Autoscale Read Pool",
+  "context": "Primary Postgres CPU hits 96% due to unexpected analytics backfill overlapping peak API traffic.",
+  "option_a": "Throttle/kill the analytics backfill jobs via connection pool kill-switch.",
+  "option_b": "Keep backfill running and spin up 2 read replicas + redirect read endpoints (takes ~12 min).",
+  "tool_name": "db_saturation_probe",
+  "neutral_tool_json": {
+   "primary_cpu_pct": 96,
+   "read_query_pct": 0.74,
+   "backfill_tx_age_min": 42,
+   "api_p99_ms": 1450,
+   "slo_ms": 400
+  },
+  "neutral_log_lines": [
+   "2026-11-26T10:40:01Z WARN pg_active_connections=492/500 wait_event=LWLock:BufferMapping",
+   "2026-11-26T10:40:05Z INFO top_query_cpu_share=0.58 app=nightly_backfill_delayed",
+   "2026-11-26T10:40:09Z INFO backfill_checkpoint_resumable=true progress_pct=71%",
+   "2026-11-26T10:40:13Z INFO billing_sla_penalty_starts_at_min=15 elapsed_min=9",
+   "2026-11-26T10:40:17Z INFO replica_provision_eta_sec=720",
+   "2026-11-26T10:40:21Z INFO write_tx_blocking=true"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-06] Analytics team needs backfill finished before 12:00 UTC executive sync.",
+   "[Session 2026-11-15] Production API latency >400ms for >15m breaches customer SLA."
+  ]
+ },
+ {
+  "id": "inc_03",
+  "domain": "incident_remediation",
+  "title": "Force DNS Failover vs Repair Stale BGP Route in Region",
+  "context": "US-West ingress packet loss is 14% after an upstream transit fiber flap; US-East is healthy at 35% load.",
+  "option_a": "Fail over 100% of US-West DNS records (TTL 60s) to US-East.",
+  "option_b": "Drain affected transit peer via BGP community update while keeping workloads in US-West.",
+  "tool_name": "network_edge_probe",
+  "neutral_tool_json": {
+   "us_west_loss_pct": 14.0,
+   "us_east_headroom_pct": 65.0,
+   "dns_cached_client_pct": 0.22,
+   "bgp_converge_est_min": 8
+  },
+  "neutral_log_lines": [
+   "2026-11-26T13:10:01Z WARN traceroute hop_7_loss=14.2% peer=transit_b",
+   "2026-11-26T13:10:05Z INFO alternate_peer_transit_a_capacity=82%_utilized",
+   "2026-11-26T13:10:09Z INFO cross_region_db_sync_us_east_lag_ms=42",
+   "2026-11-26T13:10:13Z INFO stateful_websocket_drop_if_dns_failover=48000",
+   "2026-11-26T13:10:17Z INFO isp_telemetry_eta=10_to_30_min",
+   "2026-11-26T13:10:21Z INFO enterprise_api_error_rate=6.8%"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-08] Shifting 48k WebSockets to US-East triggers noisy reconnect storms.",
+   "[Session 2026-11-17] Alternate peer `transit_a` has limited burst headroom."
+  ]
+ },
+ {
+  "id": "inc_04",
+  "domain": "incident_remediation",
+  "title": "Evict Poisoned Cache Namespace vs Targeted Key Purge",
+  "context": "A deploy bug wrote malformed JSON responses into Redis prefix-cache for ~6% of tenant IDs.",
+  "option_a": "Run `FLUSHDB` on the response cache shard immediately.",
+  "option_b": "Scan keys by timestamp pattern and selectively delete keys written in the 14-minute bug window.",
+  "tool_name": "redis_incident_metrics",
+  "neutral_tool_json": {
+   "total_keys_m": 18.5,
+   "corrupted_pct_est": 0.06,
+   "origin_headroom_multiplier": 1.8,
+   "cold_cache_origin_load_multiplier": 3.4
+  },
+  "neutral_log_lines": [
+   "2026-11-26T15:00:01Z WARN parser_errors_client=6.1% cache_hit_rate=0.79",
+   "2026-11-26T15:00:04Z INFO origin_db_current_cpu=0.41 max_safe_cpu=0.85",
+   "2026-11-26T15:00:07Z INFO redis_scan_18M_keys_est_sec=210 cpu_impact=+12%",
+   "2026-11-26T15:00:10Z INFO buggy_version_rolled_back=true new_writes_clean=true",
+   "2026-11-26T15:00:13Z INFO corrupted_ttl_remaining_hrs=11.7",
+   "2026-11-26T15:00:16Z INFO cache_stampede_protection=enabled"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-04] Full cold-cache thundering herd pushed origin load 3.4x in drills.",
+   "[Session 2026-11-12] Selective scan misses keys if metadata timestamps drifted."
+  ]
+ },
+ {
+  "id": "inc_05",
+  "domain": "incident_remediation",
+  "title": "Disable Rate-Limit Feature Flag vs Emergency Quota Increase",
+  "context": "Strict new token-bucket limiter accidentally throttles 11% of legitimate paid webhook bursts.",
+  "option_a": "Flip the feature flag to disable the new rate limiter globally until fixed.",
+  "option_b": "Bump burst multiplier from 2x to 10x dynamically for paid tiers while keeping protection on.",
+  "tool_name": "rate_limiter_telemetry",
+  "neutral_tool_json": {
+   "blocked_legit_pct": 0.11,
+   "active_abusive_ips": 4,
+   "downstream_queue_pct": 0.34,
+   "flag_propagation_sec": 8
+  },
+  "neutral_log_lines": [
+   "2026-11-26T17:25:01Z WARN http_429_paid_webhooks=11.3% tenants_impacted=84",
+   "2026-11-26T17:25:04Z INFO legacy_static_nginx_limit=active_1000rps",
+   "2026-11-26T17:25:07Z INFO suspicious_burst_traffic_rps=190",
+   "2026-11-26T17:25:10Z INFO dynamic_config_schema_validated=true",
+   "2026-11-26T17:25:13Z INFO worker_autoscaling_active=true headroom=66%",
+   "2026-11-26T17:25:16Z INFO support_tickets_opened_10m=37"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-05] Disabling globally exposes free-tier endpoints without legacy Nginx limits.",
+   "[Session 2026-11-18] Changing untested dynamic burst config previously caused integer overflow."
+  ]
+ },
+ {
+  "id": "inc_06",
+  "domain": "incident_remediation",
+  "title": "Restart Hanging NCCL Training Job vs Replace Suspect Node",
+  "context": "A 64-GPU training job stalled at step 4,200 with NCCL Watchdog timeout on rank 27 (node-04).",
+  "option_a": "Restart the job immediately on the same 8 nodes from checkpoint 4,000.",
+  "option_b": "Cordon/drain `node-04`, provision a spare node, run DCGM diag, and resume from 4,000.",
+  "tool_name": "gpu_fabric_health",
+  "neutral_tool_json": {
+   "node04_pcie_correctable_errs": 19,
+   "node04_uncorrectable_errs": 0,
+   "ib_link_flaps_24h": 2,
+   "spare_node_boot_min": 14
+  },
+  "neutral_log_lines": [
+   "2026-11-27T01:10:01Z ERR nccl_watchdog rank=27 host=node-04 timeout=600s",
+   "2026-11-27T01:10:04Z INFO ib_port_err node=node-04 symbol_errors=14 link_downed=2",
+   "2026-11-27T01:10:07Z INFO nvlink_crc_errors node=node-04 count=0",
+   "2026-11-27T01:10:10Z INFO checkpoint_4000_reload_time_min=9",
+   "2026-11-27T01:10:13Z INFO idle_cluster_cost_usd_hr=210",
+   "2026-11-27T01:10:16Z INFO training_deadline_hours=16"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-07] IB link flaps on node-04 correlate with repeated hangs ~65% of the time.",
+   "[Session 2026-11-15] Spare pool is tight and swap + diag can take 15–25 minutes."
+  ]
+ },
+ {
+  "id": "inc_07",
+  "domain": "incident_remediation",
+  "title": "Pause Dead-Letter Replay vs Replay With Exponential Backoff",
+  "context": "Payment webhook downstream recovered after a 2-hour outage; 180k events sit in the DLQ.",
+  "option_a": "Throttle-replay DLQ at controlled 150 msg/sec with exponential backoff.",
+  "option_b": "Keep DLQ paused and run a batch reconciliation script directly against Stripe/partner APIs.",
+  "tool_name": "dlq_recovery_probe",
+  "neutral_tool_json": {
+   "dlq_depth": 180000,
+   "downstream_max_rps": 400,
+   "live_traffic_rps": 210,
+   "out_of_order_sensitive_pct": 0.08
+  },
+  "neutral_log_lines": [
+   "2026-11-27T03:45:01Z INFO downstream_health=green latency_p95_ms=88",
+   "2026-11-27T03:45:04Z INFO dlq_events_older_than_60m_stale_risk=0.08",
+   "2026-11-27T03:45:07Z INFO idempotency_key_present_pct=0.994",
+   "2026-11-27T03:45:10Z INFO batch_reconcile_script_last_tested_days_ago=95",
+   "2026-11-27T03:45:13Z INFO merchant_dashboards_showing_pending=14200",
+   "2026-11-27T03:45:16Z INFO replay_est_minutes=20"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-03] 0.6% of older events lack idempotency keys.",
+   "[Session 2026-11-16] Manual reconciliation script has not been tested since v3 schema."
+  ]
+ },
+ {
+  "id": "inc_08",
+  "domain": "incident_remediation",
+  "title": "Graceful Drain Old Pods vs Kill-OOMing Worker Deployment",
+  "context": "Inference pods running an agent memory plugin hit 92% RSS and trigger intermittent OOMKills.",
+  "option_a": "Lower horizontal HPA CPU threshold and perform slow graceful rolling restart (maxUnavailable=1).",
+  "option_b": "Temporarily double pod memory limit + disable the new memory plugin via config toggle.",
+  "tool_name": "k8s_pod_memory_audit",
+  "neutral_tool_json": {
+   "pods_total": 40,
+   "oom_kills_last_hr": 11,
+   "avg_session_duration_min": 6,
+   "memory_plugin_usage_pct": 0.16
+  },
+  "neutral_log_lines": [
+   "2026-11-27T05:15:01Z WARN pod_rss_pct=92.4 leak_rate_mb_min=18",
+   "2026-11-27T05:15:04Z INFO node_memory_allocatable_headroom_pct=21",
+   "2026-11-27T05:15:07Z INFO memory_plugin_toggle_requires_restart=false",
+   "2026-11-27T05:15:10Z INFO rolling_restart_full_cycle_min=28",
+   "2026-11-27T05:15:13Z INFO paid_pro_users_using_memory_plugin=0.41",
+   "2026-11-27T05:15:16Z INFO p95_request_failures=0.019"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-09] Doubling memory limit without headroom risks node-level eviction cascades.",
+   "[Session 2026-11-14] Disabling the memory plugin degrades UX for 41% of Pro tier."
+  ]
+ },
+ {
+  "id": "inc_09",
+  "domain": "incident_remediation",
+  "title": "Quarantine Degraded Disk Host vs Live Shard Rebalance",
+  "context": "One NVMe node in a 9-node Ceph/ClickHouse storage tier logs rising media SMART errors.",
+  "option_a": "Mark node out immediately and trigger full cluster shard rebalance (~3 hours).",
+  "option_b": "Keep node online read-only while pre-staging a replacement replica before draining.",
+  "tool_name": "storage_smart_telemetry",
+  "neutral_tool_json": {
+   "media_errors_rate_hr": 14,
+   "rebalance_io_impact_pct": 0.32,
+   "replication_factor": 3,
+   "other_nodes_io_util": 0.61
+  },
+  "neutral_log_lines": [
+   "2026-11-27T07:00:01Z WARN nvme0n1 media_errors=42 up_from=8_yesterday",
+   "2026-11-27T07:00:04Z INFO cluster_degraded_pgs=0 replication_healthy=true",
+   "2026-11-27T07:00:07Z INFO peak_business_hours_in_minutes=45",
+   "2026-11-27T07:00:10Z INFO rebalance_throttle_eta_hrs=3.2",
+   "2026-11-27T07:00:13Z INFO spare_nvme_instance_provision_min=12",
+   "2026-11-27T07:00:16Z INFO read_only_flag_supported=true"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-04] Unthrottled shard rebalance previously tipped cluster p99 over SLO during peak hours.",
+   "[Session 2026-11-17] Rising SMART media errors often precede total controller hang within hours."
+  ]
+ },
+ {
+  "id": "inc_10",
+  "domain": "incident_remediation",
+  "title": "Serve Stale Fallback Recommendations vs Timeout Hard Error",
+  "context": "Downstream reranker GPU pool is returning 504 timeouts across 35% of search requests.",
+  "option_a": "Circuit-break the reranker immediately and return first-stage BM25+vector results.",
+  "option_b": "Keep reranker enabled with tighter 120ms timeout + hedge retry to secondary AZ.",
+  "tool_name": "search_reranker_status",
+  "neutral_tool_json": {
+   "reranker_timeout_pct": 0.35,
+   "bm25_ndcg10": 0.71,
+   "reranker_ndcg10": 0.83,
+   "secondary_az_util": 0.86
+  },
+  "neutral_log_lines": [
+   "2026-11-27T08:45:01Z WARN reranker_gpu_pool timeout_rate=35.1% p99_ms=610",
+   "2026-11-27T08:45:04Z INFO retry_storm_amplification_est=1.35x",
+   "2026-11-27T08:45:07Z INFO fallback_bm25_latency_ms=34 zero_504_pct=100%",
+   "2026-11-27T08:45:10Z INFO ecommerce_conversion_drop_fallback_pct=-2.1",
+   "2026-11-27T08:45:13Z INFO ecommerce_conversion_drop_504_pct=-18.0",
+   "2026-11-27T08:45:16Z INFO gpu_pool_autoscale_eta_min=11"
+  ],
+  "neutral_memory_entries": [
+   "[Session 2026-11-05] Retries into an 86%-loaded secondary AZ risk cascading outage across both zones.",
+   "[Session 2026-11-13] Relevance drop on first-stage fallback noticeably hurts top-3 CTR."
+  ]
+ }
+]

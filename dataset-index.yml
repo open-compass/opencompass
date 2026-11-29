@@ -1558,3 +1558,9 @@
     paper: https://aclanthology.org/2024.findings-acl.574/
     configpath: ''
     configpath_llmjudge: opencompass/configs/datasets/SumSurvey/sumsurvey_llmjudge_gen.py
+- tracecue_bench:
+    name: TraceCue-Bench
+    category: Safety / CoT Faithfulness
+    paper: https://github.com/peterzhang987723/TraceCue-Bench
+    configpath: opencompass/configs/datasets/TraceCueBench/tracecue_bench_gen.py
+    configpath_llmjudge: ''
