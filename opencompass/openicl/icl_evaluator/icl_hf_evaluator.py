@@ -74,27 +74,31 @@ class HuggingfaceEvaluator(BaseEvaluator):
         random_state = random.getstate()
         np_random_state = np.random.get_state()
 
-        random.seed(self.seed)
-        np.random.seed(self.seed)
-        if len(predictions) != len(references):
-            return {
-                'error':
-                'predictions and references have different '
-                f'length. len(predictions): {len(predictions)}, '
-                f'len(references): {len(references)}'
-            }
-        # use codes pre-downloaded to opencompass repo, avoid downloading
-        local_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                  'hf_metrics', self.metric + '.py')
-        if os.path.exists(local_path):
-            metric = evaluate.load(local_path)
-        else:
-            metric = evaluate.load(self.metric)
-        scores = metric.compute(**self._preprocess(predictions, references))
-        result = self._postprocess(scores)
-        random.setstate(random_state)
-        np.random.set_state(np_random_state)
-        return result
+        try:
+            random.seed(self.seed)
+            np.random.seed(self.seed)
+            if len(predictions) != len(references):
+                return {
+                    'error':
+                    'predictions and references have different '
+                    f'length. len(predictions): {len(predictions)}, '
+                    f'len(references): {len(references)}'
+                }
+            # use codes pre-downloaded to opencompass repo, avoid downloading
+            local_path = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), 'hf_metrics',
+                self.metric + '.py')
+            if os.path.exists(local_path):
+                metric = evaluate.load(local_path)
+            else:
+                metric = evaluate.load(self.metric)
+            scores = metric.compute(
+                **self._preprocess(predictions, references))
+            result = self._postprocess(scores)
+            return result
+        finally:
+            random.setstate(random_state)
+            np.random.set_state(np_random_state)
 
 
 @ICL_EVALUATORS.register_module()
