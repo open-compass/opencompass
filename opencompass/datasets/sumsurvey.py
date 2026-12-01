@@ -1,8 +1,9 @@
 import copy
 import json
 import os.path as osp
+import re
 from statistics import mean
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import mmengine
 from datasets import Dataset
@@ -22,32 +23,26 @@ from .base import BaseDataset
 logger = get_logger()
 
 NUM_SAMPLES = 1888
-# zero-shot prompt of the paper
 SUMSURVEY_PROMPT = ('Please summarize the following contents with no more '
                     'than 256 words: ')
 
-DIMENSIONS = ('coverage', 'precision', 'coherence', 'non_redundancy')
-WEIGHTS = {
-    'coverage': 0.45,
-    'precision': 0.30,
-    'coherence': 0.15,
-    'non_redundancy': 0.10,
-}
-JUDGE_KEYS = set(DIMENSIONS) | {
-    'missing_key_points', 'unsupported_or_conflicting_claims', 'rationale'
-}
+NO_ISSUE_RE = re.compile(
+    r'^\s*(none|n/?a|no\s+(substantive\s+|direct\s+|factual\s+|clear\s+)?'
+    r'(contradiction|conflict|issue|omission|drift))',
+    re.I,
+)
+SUBSCORES = ('kp_recall', 'scope_method_recall', 'finding_conclusion_recall',
+             'consistency_score', 'substantive_verified', 'discourse_score')
+COUNTS = ('contradictions', 'nuance_drifts', 'compatible_extra')
 
 
 def build_judge_input(reference: str, candidate: str) -> str:
     return json.dumps(
         {
             'author_abstract': reference,
-            'candidate_abstract': candidate
+            'candidate_summary': candidate
         },
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(',', ':'),
-        allow_nan=False)
+        ensure_ascii=False)
 
 
 @LOAD_DATASET.register_module()
@@ -80,61 +75,174 @@ class SumSurveyDataset(BaseDataset):
         return Dataset.from_list(samples)
 
 
-def parse_judge_output(text: Optional[str]) -> Optional[Dict]:
+def strip_fences(text: str) -> str:
+    text = (text or '').strip()
+    if text.startswith('```'):
+        lines = text.splitlines()[1:]
+        if lines and lines[-1].strip() == '```':
+            lines.pop()
+        text = '\n'.join(lines).strip()
+    if not text.startswith('{'):
+        m = re.search(r'\{.*\}', text, re.S)
+        if m:
+            text = m.group(0)
+    return text
+
+
+def length_factor(words: int, budget: int = 256) -> float:
+    if words <= budget:
+        return 1.0
+    return max(0.60, round(budget / float(words), 6))
+
+
+def _clean_str_list(items: Any) -> List[str]:
+    if not isinstance(items, list):
+        return []
+    out: List[str] = []
+    for x in items:
+        s = str(
+            x.get('claim') or x.get('issue') or x if isinstance(x, dict) else x
+        ).strip()
+        if s and not NO_ISSUE_RE.search(s):
+            out.append(s)
+    return out
+
+
+def parse_scheme_b(text: str,
+                   words: int,
+                   word_budget: int = 256) -> Dict[str, Any]:
+    """Score one judge reply; raises if the reply is unusable."""
+    d = json.loads(strip_fences(text))
+    kps = d['reference_keypoints']
+    if not isinstance(kps, list) or not (1 <= len(kps) <= 16):
+        raise ValueError('reference_keypoints count out of 1..16: '
+                         f'{type(kps).__name__}')
+
+    status_map = {'covered': 1.0, 'partial': 0.5, 'missing': 0.0}
+    total_w = earned_w = sm_w = sm_e = fc_w = fc_e = 0.0
+    for kp in kps:
+        imp = int(kp.get('importance', 1))
+        if imp not in (1, 2):
+            imp = 1
+        st = str(kp.get('status', '')).lower().strip()
+        if st not in status_map:
+            raise ValueError(f'invalid keypoint status: {st!r}')
+        role = kp.get('role', 'finding_conclusion')
+        val = status_map[st] * imp
+        total_w += imp
+        earned_w += val
+        if role == 'scope_method':
+            sm_w += imp
+            sm_e += val
+        else:
+            fc_w += imp
+            fc_e += val
+
+    kp_recall = (earned_w / total_w * 100.0) if total_w > 0 else 0.0
+    sm_recall = (sm_e / sm_w * 100.0) if sm_w > 0 else kp_recall
+    fc_recall = (fc_e / fc_w * 100.0) if fc_w > 0 else kp_recall
+
+    ca = d['claim_audit']
+    contradictions = _clean_str_list(ca.get('contradictions'))
+    nuance_drifts = _clean_str_list(ca.get('nuance_drifts'))
+    n_contra = len(contradictions)
+    n_drift = len(nuance_drifts)
+    n_extra = max(0, int(ca.get('compatible_paper_details_count', 0)))
+
+    fidelity_multiplier = max(0.20, 1.0 - 0.22 * n_contra - 0.07 * n_drift)
+    consistency_score = fidelity_multiplier * 100.0
+
+    dc = d['discourse_checks']
+    fb = int(dc['focus_balance'])
+    sp = int(dc['specificity'])
+    ap = int(dc['abstract_prose'])
+    for x in (fb, sp, ap):
+        if not 0 <= x <= 3:
+            raise ValueError(f'discourse_checks value out of 0..3: {x}')
+    discourse_score = (fb + sp + ap) / 9.0 * 100.0
+
+    substantive_verified = kp_recall * fidelity_multiplier
+    raw = 0.70 * substantive_verified + 0.30 * discourse_score
+    lf = length_factor(words, word_budget)
+    return {
+        'score_B': round(raw * lf, 4),
+        'raw_score_B': round(raw, 4),
+        'length_factor': lf,
+        'subscores': {
+            'kp_recall': round(kp_recall, 2),
+            'scope_method_recall': round(sm_recall, 2),
+            'finding_conclusion_recall': round(fc_recall, 2),
+            'consistency_score': round(consistency_score, 2),
+            'substantive_verified': round(substantive_verified, 2),
+            'discourse_score': round(discourse_score, 2),
+        },
+        'discourse_checks': {
+            'focus_balance': fb,
+            'specificity': sp,
+            'abstract_prose': ap
+        },
+        'counts': {
+            'keypoints': len(kps),
+            'contradictions': n_contra,
+            'nuance_drifts': n_drift,
+            'compatible_extra': n_extra,
+        },
+        'reference_keypoints': kps,
+        'contradictions': contradictions[:6],
+        'nuance_drifts': nuance_drifts[:6],
+        'rationale': str(d.get('rationale', '')),
+    }
+
+
+def parse_judge_output(text: Optional[str],
+                       words: int,
+                       word_budget: int = 256) -> Optional[Dict[str, Any]]:
+    """Return the Scheme B record, or None when the reply must be
+    re-judged."""
     if not isinstance(text, str):
         return None
-    text = text.strip()
-    if text.startswith('```'):
-        lines = text.splitlines()
-        if lines and lines[0].startswith('```'):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == '```':
-            lines = lines[:-1]
-        text = '\n'.join(lines).strip()
     try:
-        value = json.loads(text)
-    except ValueError:
+        return parse_scheme_b(text, words, word_budget)
+    except Exception:
         return None
-    if not isinstance(value, dict) or set(value) != JUDGE_KEYS:
-        return None
-    for key in DIMENSIONS:
-        if type(value[key]) is not int or not 0 <= value[key] <= 4:
-            return None
-    for key in ('missing_key_points', 'unsupported_or_conflicting_claims'):
-        items = value[key]
-        if (not isinstance(items, list) or len(items) > 12
-                or any(not isinstance(x, str) or not x.strip()
-                       for x in items)):
-            return None
-    if not isinstance(value['rationale'],
-                      str) or not value['rationale'].strip():
-        return None
-    return value
 
 
-def weighted_score(judgement: Dict) -> float:
-    return sum(judgement[key] * WEIGHTS[key] for key in DIMENSIONS) / 4 * 100
-
-
-def aggregate_scores(statuses: List[str],
-                     judgements: List[Optional[Dict]]) -> Dict[str, float]:
-    scored = [
-        j for status, j in zip(statuses, judgements) if status == 'succeeded'
-    ]
+def aggregate_scores(statuses: List[str], records: List[Optional[Dict]],
+                     words: List[int], word_budget: int) -> Dict[str, float]:
+    scored = [(r, w) for status, r, w in zip(statuses, records, words)
+              if status == 'succeeded']
     n = len(statuses)
     nan = float('nan')
-    sample_scores = [weighted_score(j) for j in scored]
+
+    def _mean(values):
+        values = list(values)
+        return round(mean(values), 4) if values else nan
+
     results = {
-        'score': mean(sample_scores) if scored else nan,
-        # failed samples counted as 0, not in v1.1
-        'score_failures_as_zero': sum(sample_scores) / n if n else nan,
-        'scored_ratio': len(scored) / n if n else nan,
-        'num_scored': len(scored),
-        'source_failed': statuses.count('source_failed'),
-        'judge_failed': statuses.count('judge_failed'),
+        'score': _mean(r['score_B'] for r, _ in scored),
+        'raw_score': _mean(r['raw_score_B'] for r, _ in scored),
     }
-    for key in DIMENSIONS:
-        results[f'dim_{key}'] = mean(j[key] for j in scored) if scored else nan
+    for key in SUBSCORES:
+        results[key] = _mean(r['subscores'][key] for r, _ in scored)
+    for key in COUNTS:
+        results[f'mean_{key}'] = _mean(r['counts'][key] for r, _ in scored)
+    results.update({
+        'mean_words':
+        round(mean(w for _, w in scored), 2) if scored else nan,
+        'over_budget_words':
+        sum(1 for _, w in scored if w > word_budget),
+        # not part of Scheme B: failed samples counted as 0
+        'score_failures_as_zero':
+        sum(r['score_B'] for r, _ in scored) / n if n else nan,
+        'scored_ratio':
+        round(len(scored) / n, 6) if n else nan,
+        'num_scored':
+        len(scored),
+        'source_failed':
+        statuses.count('source_failed'),
+        'judge_failed':
+        statuses.count('judge_failed'),
+    })
     return results
 
 
@@ -144,13 +252,15 @@ class SumSurveyEvaluator(GenericLLMEvaluator):
     def __init__(self,
                  prompt_template: ConfigDict,
                  judge_cfg: ConfigDict,
-                 max_attempts: int = 5,
+                 word_budget: int = 256,
+                 max_attempts: int = 4,
                  pred_postprocessor: Optional[ConfigDict] = None) -> None:
         BaseEvaluator.__init__(self, pred_postprocessor=pred_postprocessor)
         self.prompt_template = ICL_PROMPT_TEMPLATES.build(prompt_template)
         self.judge_cfg = judge_cfg
         self.judge_pred_postprocessor = (judge_cfg
                                          or {}).get('pred_postprocessor', None)
+        self.word_budget = word_budget
         self.max_attempts = max_attempts
 
     def _judge(self, judge_inputs: List[str], name: str) -> Dict:
@@ -188,13 +298,13 @@ class SumSurveyEvaluator(GenericLLMEvaluator):
             'predictions and test_set must have the same length'
         predictions = ['' if p is None else str(p) for p in predictions]
         refs = test_set['reference']
+        words = [len(p.split()) for p in predictions]
 
-        # empty outputs are source failures and never reach the judge
         statuses = [
             'judge_failed' if p.strip() else 'source_failed'
             for p in predictions
         ]
-        judgements = [None] * len(predictions)
+        records = [None] * len(predictions)
         outputs = [None] * len(predictions)
         attempts = [0] * len(predictions)
         pending = [i for i, s in enumerate(statuses) if s == 'judge_failed']
@@ -209,53 +319,38 @@ class SumSurveyEvaluator(GenericLLMEvaluator):
             for j, i in enumerate(pending):
                 outputs[i] = judged[str(j)]['prediction']
                 attempts[i] = attempt + 1
-                judgements[i] = parse_judge_output(outputs[i])
-                if judgements[i] is None:
+                records[i] = parse_judge_output(outputs[i], words[i],
+                                                self.word_budget)
+                if records[i] is None:
                     still_pending.append(i)
                 else:
                     statuses[i] = 'succeeded'
             pending = still_pending
 
-        results = aggregate_scores(statuses, judgements)
+        results = aggregate_scores(statuses, records, words, self.word_budget)
 
         details = []
         for i, row in enumerate(test_set):
-            judgement = judgements[i] or {}
             details.append({
-                'id':
-                row['id'],
-                'status':
-                statuses[i],
-                'score':
-                weighted_score(judgement) if judgements[i] else None,
-                'dimensions':
-                {key: judgement[key]
-                 for key in DIMENSIONS} if judgements[i] else None,
-                'missing_key_points':
-                judgement.get('missing_key_points'),
-                'unsupported_or_conflicting_claims':
-                judgement.get('unsupported_or_conflicting_claims'),
-                'rationale':
-                judgement.get('rationale'),
-                'candidate':
-                predictions[i],
-                'judge_output':
-                outputs[i],
-                'judge_attempts':
-                attempts[i],
+                'id': row['id'],
+                'status': statuses[i],
+                'candidate_words': words[i],
+                **(records[i] or {}),
+                'candidate': predictions[i],
+                'judge_output': outputs[i],
+                'judge_attempts': attempts[i],
             })
         results['details'] = details
         return results
 
 
 __all__ = [
-    'DIMENSIONS',
     'SUMSURVEY_PROMPT',
     'SumSurveyDataset',
     'SumSurveyEvaluator',
-    'WEIGHTS',
     'aggregate_scores',
     'build_judge_input',
+    'length_factor',
     'parse_judge_output',
-    'weighted_score',
+    'parse_scheme_b',
 ]
