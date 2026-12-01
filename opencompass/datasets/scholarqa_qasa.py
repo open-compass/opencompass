@@ -171,10 +171,9 @@ def scholarqa_qasa_llmjudge_postprocess(output: Dict,
             status,
             'correct':
             passed,
-            'dimension_pass': {
-                dim: judgement.get(f'{dim}_pass', False)
-                for dim in DIMENSIONS
-            },
+            'dimension_pass':
+            {dim: judgement.get(f'{dim}_pass', False)
+             for dim in DIMENSIONS},
             'required_key_points':
             judgement.get('required_key_points', []),
             'claim_checks':
