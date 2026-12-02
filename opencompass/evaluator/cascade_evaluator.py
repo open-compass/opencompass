@@ -113,14 +113,14 @@ class CascadeEvaluator(BaseEvaluator):
         Returns:
             bool: Whether the answer is correct according to the LLM judge.
         """
+        if llm_detail.get('correct') is not None:
+            return llm_detail['correct']
         if 'prediction' in llm_detail:
             response = llm_detail['prediction'].strip().upper()
             return response == 'A' or response.startswith('CORRECT')
         elif 'llm_judge' in llm_detail:
             response = llm_detail['llm_judge'].strip().upper()
             return response == 'A' or response.startswith('CORRECT')
-        elif 'correct' in llm_detail:
-            return llm_detail['correct']
         elif 'score' in llm_detail:
             return llm_detail['score'] > 0.5
         return False
