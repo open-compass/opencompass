@@ -1558,6 +1558,12 @@
     paper: https://aclanthology.org/2024.findings-acl.574/
     configpath: ''
     configpath_llmjudge: opencompass/configs/datasets/SumSurvey/sumsurvey_llmjudge_gen.py
+- scholarqa_qasa:
+    name: ScholarQA-QASA
+    category: Scientific QA / Long Document
+    paper: ''
+    configpath: ''
+    configpath_llmjudge: opencompass/configs/datasets/ScholarQA_QASA/scholarqa_qasa_llmjudge_gen.py
 - tracecue_bench:
     name: TraceCue-Bench
     category: Safety / CoT Faithfulness

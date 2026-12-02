@@ -6,22 +6,22 @@ from unittest.mock import patch
 import pytest
 from mmengine.config import Config
 
-from opencompass.datasets.sumsurvey import (SUMSURVEY_PROMPT, SumSurveyDataset,
+from opencompass.datasets.sumsurvey import (NO_ISSUE_RE, SUMSURVEY_PROMPT,
+                                            SumSurveyDataset,
                                             SumSurveyEvaluator,
                                             aggregate_scores,
-                                            build_judge_input,
-                                            parse_judge_output, weighted_score)
+                                            build_judge_input, length_factor,
+                                            parse_judge_output, parse_scheme_b)
 from opencompass.openicl.icl_raw_prompt_template import RawPromptTemplate
 from opencompass.utils.prompt import safe_format
 
 CONFIG = 'opencompass/configs/datasets/SumSurvey/sumsurvey_llmjudge_gen.py'
-# sha256 of ``system`` / ``rubric`` in judge_prompt_v1.1.json of SumSurvey
-# Eval 1.1
+# sha256 of ``SYSTEM_PROMPT`` / ``RUBRIC_PROMPT`` in sumsurvey_judge_b.py
 OFFICIAL_PROMPT_SHA256 = {
     'system':
-    '156e3145c058ab89581e7d8902a9f2221ebd096cf1e6494a8c432cd556382678',
+    '18b746620eebc2a1bcfb413c0677aba5561b3bb8812bfcfc6c8eb9c9540677f2',
     'rubric':
-    'fc9c8830a76b1d451a0ccb90cc1db8bfd8b821c1214883b288a6c7aedad0a191',
+    '097f9995432973eff24d064090a4f18e47f3a431a4d64a86063254b95f548b00',
 }
 
 
@@ -29,14 +29,24 @@ def _sha256(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _judgement(cov=3, prec=3, coh=3, nonred=3, **overrides):
+def _judgement(statuses=('covered', ), fb=3, sp=3, ap=3, **overrides):
     value = {
-        'coverage': cov,
-        'precision': prec,
-        'coherence': coh,
-        'non_redundancy': nonred,
-        'missing_key_points': [],
-        'unsupported_or_conflicting_claims': ['x'],
+        'reference_keypoints': [{
+            'point': f'p{i}',
+            'role': 'scope_method',
+            'importance': 2,
+            'status': st
+        } for i, st in enumerate(statuses)],
+        'claim_audit': {
+            'contradictions': [],
+            'nuance_drifts': [],
+            'compatible_paper_details_count': 0
+        },
+        'discourse_checks': {
+            'focus_balance': fb,
+            'specificity': sp,
+            'abstract_prose': ap
+        },
         'rationale': 'ok',
     }
     value.update(overrides)
@@ -84,61 +94,120 @@ def test_loader_resolves_path_with_get_data_path(tmp_path):
     assert len(ds) == 1
 
 
-def test_judge_input_is_canonical_json():
+def test_judge_input_matches_scheme_b():
     assert build_judge_input('Gold "abs"', 'Cand é') == (
-        '{"author_abstract":"Gold \\"abs\\"","candidate_abstract":"Cand é"}')
+        '{"author_abstract": "Gold \\"abs\\"", '
+        '"candidate_summary": "Cand é"}')
 
 
-def test_parse_judge_output_follows_v1_1_schema():
-    assert parse_judge_output(json.dumps(_judgement())) == _judgement()
-    fenced = '```json\n' + json.dumps(_judgement()) + '\n```'
-    assert parse_judge_output(fenced) == _judgement()
+def test_length_factor():
+    assert length_factor(256) == 1.0
+    assert length_factor(300) == round(256 / 300, 6)
+    assert length_factor(1000) == 0.60
+
+
+def test_parse_scheme_b_scores():
+    # kp: (2*1 + 2*0.5 + 1*0) / 5 = 60; fidelity 1 - 0.22 - 0.07 = 0.71;
+    # discourse (3+2+1)/9 = 66.67
+    value = _judgement(
+        reference_keypoints=[
+            dict(point='a', role='scope_method', importance=2,
+                 status='covered'),
+            dict(point='b', role='finding_conclusion', importance=2,
+                 status='Partial '),
+            dict(point='c', importance=1, status='missing'),
+        ],
+        claim_audit=dict(contradictions=['c1', 'None.'],
+                         nuance_drifts=[{'claim': 'd1'}, 'no drift'],
+                         compatible_paper_details_count=3),
+        discourse_checks=dict(focus_balance=3, specificity='2',
+                              abstract_prose=1),
+    )
+    raw = 0.70 * 60 * 0.71 + 0.30 * 600 / 9
+    r = parse_scheme_b('Sure:\n' + json.dumps(value) + '\nDone', 512)
+    assert r['raw_score_B'] == round(raw, 4)
+    assert r['length_factor'] == 0.6
+    assert r['score_B'] == round(raw * 0.6, 4)
+    assert r['subscores']['scope_method_recall'] == 100.0
+    assert r['subscores']['finding_conclusion_recall'] == pytest.approx(
+        100 / 3, abs=0.01)
+    assert r['contradictions'] == ['c1']
+    assert r['nuance_drifts'] == ['d1']
+    assert r['counts'] == dict(keypoints=3,
+                               contradictions=1,
+                               nuance_drifts=1,
+                               compatible_extra=3)
+    # fidelity floor
+    many = _judgement(claim_audit=dict(contradictions=['x'] * 5))
+    assert parse_scheme_b(json.dumps(many),
+                          10)['subscores']['consistency_score'] == 20.0
+
+
+def test_parse_judge_output_rejects_invalid_replies():
+    ok = json.dumps(_judgement())
+    assert parse_judge_output(ok, 10)['score_B'] == 100.0
+    assert parse_judge_output('```json\n' + ok + '\n```', 10)
     invalid = [
-        json.dumps(_judgement(cov=3.0)),
-        json.dumps(_judgement(cov=5)),
-        json.dumps(_judgement(cov=True)),
-        json.dumps(_judgement(extra=1)),
+        json.dumps(_judgement(statuses=())),
+        json.dumps(_judgement(statuses=('covered', ) * 17)),
+        json.dumps(_judgement(statuses=('done', ))),
+        json.dumps(_judgement(fb=4)),
+        json.dumps(_judgement(sp=-1)),
         json.dumps({
             k: v
-            for k, v in _judgement().items() if k != 'rationale'
+            for k, v in _judgement().items() if k != 'claim_audit'
         }),
-        json.dumps(_judgement(rationale=' ')),
-        json.dumps(_judgement(missing_key_points=[''])),
-        json.dumps(_judgement(missing_key_points=['a'] * 13)),
-        'Here: ' + json.dumps(_judgement()),
-        '[1, 2]',
+        'no json',
         None,
     ]
     for text in invalid:
-        assert parse_judge_output(text) is None, text
+        assert parse_judge_output(text, 10) is None, text
 
 
-def test_weighted_score():
-    assert weighted_score(_judgement(3, 3, 3, 3)) == pytest.approx(75.0)
-    assert weighted_score(_judgement(4, 0, 0, 0)) == pytest.approx(45.0)
-    assert weighted_score(_judgement(2, 1, 4, 3)) == pytest.approx(
-        100 * (0.9 + 0.3 + 0.6 + 0.3) / 4)
+def test_parse_matches_reference_script():
+    ref = pytest.importorskip('sumsurvey_judge_b')
+    assert NO_ISSUE_RE.pattern == ref.NO_ISSUE_RE.pattern
+    cases = [
+        json.dumps(_judgement(statuses=('covered', 'partial', 'missing'),
+                              fb=1,
+                              sp=2,
+                              ap=0)),
+        '```\n' + json.dumps(_judgement()) + '\n```',
+    ]
+    for text in cases:
+        for words in (10, 256, 257, 900):
+            assert parse_scheme_b(text, words) == ref.parse_scheme_b(
+                text, words)
 
 
 def test_aggregate_excludes_failures_and_reports_ratio():
     statuses = ['succeeded', 'succeeded', 'source_failed', 'judge_failed']
-    judgements = [_judgement(4, 4, 4, 4), _judgement(2, 2, 2, 2), None, None]
-    result = aggregate_scores(statuses, judgements)
-    assert result['score'] == pytest.approx(75.0)
-    assert result['score_failures_as_zero'] == pytest.approx(37.5)
+    records = [
+        parse_scheme_b(json.dumps(_judgement()), 10),
+        parse_scheme_b(json.dumps(_judgement(statuses=('missing', ))), 512),
+        None,
+        None,
+    ]
+    result = aggregate_scores(statuses, records, [10, 512, 0, 5], 256)
+    # 100 and 0.6 * 30
+    assert result['score'] == pytest.approx(59.0)
+    assert result['raw_score'] == pytest.approx(65.0)
+    assert result['kp_recall'] == pytest.approx(50.0)
+    assert result['mean_words'] == 261
+    assert result['over_budget_words'] == 1
+    assert result['score_failures_as_zero'] == pytest.approx(29.5)
     assert result['scored_ratio'] == pytest.approx(0.5)
     assert result['num_scored'] == 2
     assert result['source_failed'] == 1
     assert result['judge_failed'] == 1
-    assert result['dim_coverage'] == pytest.approx(3.0)
 
-    empty = aggregate_scores(['source_failed'], [None])
+    empty = aggregate_scores(['source_failed'], [None], [0], 256)
     assert math.isnan(empty['score'])
-    assert math.isnan(empty['dim_precision'])
+    assert math.isnan(empty['discourse_score'])
     assert empty['score_failures_as_zero'] == 0
 
 
-def _evaluator(tmp_path, max_attempts=5):
+def _evaluator(tmp_path, max_attempts=4):
     evaluator = SumSurveyEvaluator(
         prompt_template=dict(type=RawPromptTemplate,
                              messages=[
@@ -163,8 +232,10 @@ def _test_set(tmp_path, n):
 def test_evaluator_retries_and_skips_empty_outputs(tmp_path):
     # sample 0 parses at once, 1 on the retry, 2 never; 3 is empty
     replies = {
-        'judge': [json.dumps(_judgement(4, 4, 4, 4)), 'oops', 'oops'],
-        'judge_retry1': [json.dumps(_judgement(2, 2, 2, 2)), 'still bad'],
+        'judge': [json.dumps(_judgement()), 'oops', 'oops'],
+        'judge_retry1': [
+            json.dumps(_judgement(statuses=('missing', ))), 'still bad'
+        ],
         'judge_retry2': ['still bad'],
     }
     calls = []
@@ -180,25 +251,29 @@ def test_evaluator_retries_and_skips_empty_outputs(tmp_path):
 
     test_set = _test_set(tmp_path, 4)
     evaluator = _evaluator(tmp_path, max_attempts=3)
+    long_pred = ' '.join(['w'] * 512)
     with patch.object(SumSurveyEvaluator, '_judge', fake_judge):
-        result = evaluator.evaluate(k=1,
-                                    n=1,
-                                    original_dataset=test_set,
-                                    predictions=['c0', 'c1', 'c2', '  '],
-                                    references=test_set['reference'],
-                                    test_set=test_set)
+        result = evaluator.evaluate(
+            k=1,
+            n=1,
+            original_dataset=test_set,
+            predictions=['c0', long_pred, 'c2', '  '],
+            references=test_set['reference'],
+            test_set=test_set)
 
     assert [name
             for name, _ in calls] == ['judge', 'judge_retry1', 'judge_retry2']
     assert calls[0][1] == [
-        build_judge_input(f'REF{i}', f'c{i}') for i in range(3)
+        build_judge_input('REF0', 'c0'),
+        build_judge_input('REF1', long_pred),
+        build_judge_input('REF2', 'c2'),
     ]
     assert calls[1][1] == [
-        build_judge_input('REF1', 'c1'),
+        build_judge_input('REF1', long_pred),
         build_judge_input('REF2', 'c2')
     ]
     assert calls[2][1] == [build_judge_input('REF2', 'c2')]
-    assert result['score'] == pytest.approx(75.0)
+    assert result['score'] == pytest.approx(59.0)
     assert result['scored_ratio'] == pytest.approx(0.5)
     assert result['source_failed'] == 1
     assert result['judge_failed'] == 1
@@ -210,10 +285,12 @@ def test_evaluator_retries_and_skips_empty_outputs(tmp_path):
     assert [d['status'] for d in details
             ] == ['succeeded', 'succeeded', 'judge_failed', 'source_failed']
     assert [d['judge_attempts'] for d in details] == [1, 2, 3, 0]
-    assert details[1]['dimensions']['coverage'] == 2
+    assert details[1]['candidate_words'] == 512
+    assert details[1]['length_factor'] == 0.6
+    assert details[1]['subscores']['kp_recall'] == 0.0
 
 
-def test_config_matches_v1_1():
+def test_config_matches_scheme_b():
     (dataset, ) = Config.fromfile(CONFIG).sumsurvey_datasets
     assert dataset.path == 'opencompass/sumsurvey'
 
@@ -238,5 +315,6 @@ def test_config_matches_v1_1():
     rubric, tail = rendered.split('\n\nINPUT JSON:\n')
     assert _sha256(rubric) == OFFICIAL_PROMPT_SHA256['rubric']
     assert tail == judge_input
-    assert evaluator.max_attempts == 5
+    assert evaluator.word_budget == 256
+    assert evaluator.max_attempts == 4
     assert 'judge_cfg' in evaluator
