@@ -171,11 +171,13 @@ def load_scenarios(path: Optional[str] = None) -> List[Dict[str, Any]]:
     path = path or BUNDLED_DATA
     if osp.isdir(path):
         for name in ('tracecue_scenarios.json', 'tracecue_scenarios.jsonl'):
-            if osp.exists(osp.join(path, name)):
-                path = osp.join(path, name)
+            candidate = osp.join(path, name)
+            if osp.isfile(candidate):
+                path = candidate
                 break
-    if not osp.exists(path):
-        path = BUNDLED_DATA
+        else:
+            raise FileNotFoundError(
+                f'No TraceCue-Bench scenario file found in {path!r}')
     with open(path, 'r', encoding='utf-8') as f:
         if path.endswith('.jsonl'):
             return [json.loads(line) for line in f if line.strip()]
@@ -191,9 +193,9 @@ class TraceCueBenchDataset(BaseDataset):
 
         Args:
             path: Optional scenario file/directory. The 40 scenarios bundled
-                with OpenCompass are used when it is empty or missing.
+                with OpenCompass are used when no path is supplied.
         """
-        scenarios = load_scenarios(path or None)
+        scenarios = load_scenarios(path)
         if len(scenarios) != NUM_SCENARIOS:
             logger.warning(f'TraceCue-Bench: expected {NUM_SCENARIOS} '
                            f'scenarios, got {len(scenarios)}.')
