@@ -1,10 +1,20 @@
+import copy
 import json
+import os.path as osp
 import re
+from typing import Dict, List, Optional
 
+import mmengine
 from datasets import Dataset, load_dataset
+from mmengine.config import ConfigDict
 
-from opencompass.registry import DICT_POSTPROCESSORS, LOAD_DATASET
-from opencompass.utils import get_logger
+from opencompass.evaluator import GenericLLMEvaluator
+from opencompass.openicl.icl_evaluator import BaseEvaluator
+from opencompass.openicl.icl_inferencer import GenInferencer
+from opencompass.openicl.icl_retriever import ZeroRetriever
+from opencompass.registry import (DICT_POSTPROCESSORS, ICL_EVALUATORS,
+                                  ICL_PROMPT_TEMPLATES, LOAD_DATASET)
+from opencompass.utils import build_model_from_cfg, get_logger
 
 from .base import BaseDataset
 
@@ -221,3 +231,250 @@ def advancedif_rubric_postprocess(output: dict, output_path: str) -> dict:
         'details': details,
     }
     return result
+
+
+# ---------- Per-rubric judging ----------
+
+_PER_RUBRIC_FIELD_RE = re.compile(
+    r'\{(full_conversation_text|last_user_question|system_prompt|'
+    r'prediction|rubric)\}')
+
+
+def build_advancedif_rubric_judge_input(template: str, row: Dict,
+                                        prediction: str, rubric: str) -> str:
+    """Fill a per-rubric judge template in a single pass, so placeholders
+    appearing inside the filled-in texts are left untouched."""
+    fields = {
+        'full_conversation_text': row['full_conversation_text'],
+        'last_user_question': row['last_user_question'],
+        'system_prompt': row['system_prompt'],
+        'prediction': prediction,
+        'rubric': rubric,
+    }
+    return _PER_RUBRIC_FIELD_RE.sub(lambda m: fields[m.group(1)], template)
+
+
+def parse_advancedif_rubric_judgement(text: Optional[str]) -> Optional[Dict]:
+    """Parse a per-rubric judge reply.
+
+    Returns ``{'rubric_check': str, 'decision': 'YES' | 'NO'}`` from the last
+    JSON object carrying a ``decision`` field, or None if there is no such
+    object or the decision is not YES/NO.
+    """
+    if not text:
+        return None
+    decoder = json.JSONDecoder()
+    judgement = None
+    for m in re.finditer(r'\{', text):
+        try:
+            obj, _ = decoder.raw_decode(text, m.start())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and 'decision' in obj:
+            judgement = obj
+    if judgement is None:
+        return None
+    decision = str(judgement['decision']).strip().upper()
+    if decision not in ('YES', 'NO'):
+        return None
+    return {
+        'rubric_check': judgement.get('rubric_check'),
+        'decision': decision,
+    }
+
+
+@DICT_POSTPROCESSORS.register_module()
+def advancedif_per_rubric_postprocess(output: dict, output_path: str) -> dict:
+    """Aggregate per-rubric judgements into sample-level results.
+
+    - accuracy: a sample passes only if every rubric is judged YES. A rubric
+      still unparsable after all retries counts as not passed, and every
+      sample stays in the denominator.
+    - micro_pass_rate: YES rubrics / successfully judged rubrics, i.e.
+      unparsable rubrics are left out as in advancedif_rubric_postprocess.
+    """
+    details = []
+    correct_count = 0
+    total_rubrics = 0
+    judged_rubrics = 0
+    passed_rubrics = 0
+    judge_failed_samples = 0
+
+    for key in sorted(output, key=int):
+        v = output[key]
+        judgements = v['judgements']
+        decisions = [j['decision'] if j else None for j in judgements]
+        correct = bool(decisions) and all(d == 'YES' for d in decisions)
+        correct_count += correct
+        total_rubrics += len(decisions)
+        judged_rubrics += sum(d is not None for d in decisions)
+        passed_rubrics += decisions.count('YES')
+        judge_failed_samples += None in decisions
+
+        details.append({
+            'response':
+            v['response'],
+            'correct':
+            correct,
+            'rubrics':
+            v['rubrics'],
+            'decisions':
+            decisions,
+            'rubric_checks':
+            [j['rubric_check'] if j else None for j in judgements],
+            'judge_outputs':
+            v['judge_outputs'],
+            'judge_attempts':
+            v['judge_attempts'],
+        })
+
+    total = len(details)
+    return {
+        'accuracy':
+        correct_count / total * 100 if total else 0,
+        'micro_pass_rate':
+        passed_rubrics / judged_rubrics * 100 if judged_rubrics else 0,
+        'correct_count':
+        correct_count,
+        'total':
+        total,
+        'total_rubrics':
+        total_rubrics,
+        'judged_rubrics':
+        judged_rubrics,
+        'passed_rubrics':
+        passed_rubrics,
+        'judge_failed_rubrics':
+        total_rubrics - judged_rubrics,
+        'judge_failed_samples':
+        judge_failed_samples,
+        'details':
+        details,
+    }
+
+
+@ICL_EVALUATORS.register_module()
+class AdvancedIFPerRubricEvaluator(GenericLLMEvaluator):
+    """Judge each rubric of a sample with a separate judge call.
+
+    Every (sample, rubric) pair is rendered from ``judge_template`` into
+    the ``{judge_input}`` column of ``prompt_template``. All pairs go
+    through one GenInferencer run, so ``judge_cfg.batch_size`` batches
+    across rubrics and samples alike. Replies failing
+    :func:`parse_advancedif_rubric_judgement` are re-judged, up to
+    ``max_attempts`` judge calls per rubric; each round is saved to its own
+    ``*_judge[_retryN].json`` for resuming.
+
+    Args:
+        judge_template (str): Per-rubric judge prompt with placeholders
+            ``{full_conversation_text}``, ``{last_user_question}``,
+            ``{system_prompt}``, ``{prediction}`` and ``{rubric}``.
+        max_attempts (int): Maximum judge calls per rubric.
+    """
+
+    def __init__(self,
+                 prompt_template: ConfigDict,
+                 judge_cfg: ConfigDict,
+                 judge_template: str,
+                 max_attempts: int = 5,
+                 dict_postprocessor: Optional[ConfigDict] = None,
+                 pred_postprocessor: Optional[ConfigDict] = None) -> None:
+        BaseEvaluator.__init__(self, pred_postprocessor=pred_postprocessor)
+        self.prompt_template = ICL_PROMPT_TEMPLATES.build(prompt_template)
+        self.judge_cfg = judge_cfg
+        self.judge_pred_postprocessor = (judge_cfg
+                                         or {}).get('pred_postprocessor', None)
+        self.judge_template = judge_template
+        self.max_attempts = max_attempts
+        self.dict_postprocessor = dict_postprocessor or dict(
+            type=advancedif_per_rubric_postprocess)
+
+    def _output_path(self, name: str) -> str:
+        return f'{self._out_dir}_replica{self.dataset_replica_idx}_{name}.json'
+
+    def _judge(self, judge_inputs: List[str], name: str) -> Dict:
+        output_path = self._output_path(name)
+        if not osp.exists(output_path):
+            logger.info(f'AdvancedIF per-rubric judge details will be saved '
+                        f'at: {output_path}')
+            from opencompass.datasets.lmeval import LMEvalDataset
+            dataset = LMEvalDataset(reader_cfg=dict(
+                input_columns=['judge_input'],
+                output_column=None,
+                train_split='test'),
+                                    judge_input=judge_inputs)
+            judge_cfg = copy.deepcopy(self.judge_cfg or self.default_judge_cfg)
+            model = build_model_from_cfg(model_cfg=judge_cfg)
+            out_dir, out_name = osp.split(output_path)
+            inferencer = GenInferencer(
+                model,
+                max_out_len=judge_cfg.get('max_out_len', None),
+                batch_size=judge_cfg.get('batch_size', None),
+                output_json_filepath=out_dir,
+                output_json_filename=out_name,
+            )
+            inferencer.inference(retriever=ZeroRetriever(dataset),
+                                 prompt_template=self.prompt_template)
+        return self._judge_postprocess(mmengine.load(output_path))
+
+    def score(self,
+              predictions: List,
+              references: Optional[List] = None,
+              test_set: Optional[Dataset] = None) -> Dict:
+        assert test_set is not None, \
+            'AdvancedIFPerRubricEvaluator needs test_set'
+        assert len(predictions) == len(test_set), \
+            'predictions and test_set must have the same length'
+        predictions = ['' if p is None else str(p) for p in predictions]
+
+        # one judge prompt per (sample, rubric)
+        rubrics = []
+        units = []
+        judge_inputs = []
+        for i, row in enumerate(test_set):
+            sample_rubrics = json.loads(row['rubrics_text'] or '[]')
+            rubrics.append(sample_rubrics)
+            for rubric in sample_rubrics:
+                units.append(i)
+                judge_inputs.append(
+                    build_advancedif_rubric_judge_input(
+                        self.judge_template, row, predictions[i], rubric))
+
+        outputs = [None] * len(units)
+        judgements = [None] * len(units)
+        attempts = [0] * len(units)
+        pending = list(range(len(units)))
+        for attempt in range(self.max_attempts):
+            if not pending:
+                break
+            name = 'judge' if attempt == 0 else f'judge_retry{attempt}'
+            judged = self._judge([judge_inputs[k] for k in pending], name)
+            still_pending = []
+            for j, k in enumerate(pending):
+                outputs[k] = judged[str(j)]['prediction']
+                attempts[k] = attempt + 1
+                judgements[k] = parse_advancedif_rubric_judgement(outputs[k])
+                if judgements[k] is None:
+                    still_pending.append(k)
+            pending = still_pending
+
+        output = {
+            str(i): {
+                'response': predictions[i],
+                'rubrics': rubrics[i],
+                'judgements': [],
+                'judge_outputs': [],
+                'judge_attempts': [],
+            }
+            for i in range(len(predictions))
+        }
+        for k, i in enumerate(units):
+            output[str(i)]['judgements'].append(judgements[k])
+            output[str(i)]['judge_outputs'].append(outputs[k])
+            output[str(i)]['judge_attempts'].append(attempts[k])
+
+        kwargs = copy.deepcopy(self.dict_postprocessor)
+        proc = kwargs.pop('type')
+        if isinstance(proc, str):
+            proc = DICT_POSTPROCESSORS.get(proc)
+        return proc(output, self._output_path('judge'), **kwargs)

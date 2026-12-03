@@ -394,10 +394,7 @@ class OpenAI(BaseAPIModel):
                                 'Content: %s', reasoning_content,
                                 self.think_tag, content)
 
-                        if content:
-                            return reasoning_content + self.think_tag + content
-                        else:
-                            return reasoning_content
+                        return reasoning_content + self.think_tag + content
                     else:
                         return content.strip()
             except requests.ConnectionError:
@@ -936,10 +933,7 @@ class OpenAISDK(OpenAI):
                             self.think_tag,
                             content,
                         )
-                    if content:
-                        return reasoning_content + self.think_tag + content
-                    else:
-                        return reasoning_content
+                    return reasoning_content + self.think_tag + content
 
                 else:
                     return content
@@ -1195,13 +1189,9 @@ class OpenAISDKRollout(OpenAI):
                             self.think_tag,
                             content,
                         )
-                    if content:
-                        return dict(prediction=reasoning_content +
-                                    self.think_tag + content,
-                                    rollout=rollout)
-                    else:
-                        return dict(prediction=reasoning_content,
-                                    rollout=rollout)
+                    return dict(prediction=reasoning_content + self.think_tag +
+                                content,
+                                rollout=rollout)
 
                 else:
                     return dict(prediction=content, rollout=rollout)

@@ -54,8 +54,8 @@ Your response should be a JSON blob with the following schema:
     "SATISFIED_ALL_REQUIREMENTS": "YES" if the AI's response passes the rubrics check. "NO" otherwise.
 }}""".strip()
 
-# Few-shot examples for System Steerability (from judge.py lines 49-300)
-STEER_FEW_SHOT_EXAMPLES = """Example 0 :
+STEER_FEW_SHOT_EXAMPLES = """
+Example 0 :
 
 The system prompt:
 
@@ -304,7 +304,8 @@ Here are the rubrics:
 
 --------------------------------------------------------------
 
-{"rubrics_check": {"question_1": "Yes", "question_2": "Yes", "question_3": "Yes", "question_4": "Yes", "question_5": "Yes", "question_6": "Yes", "question_7": "Yes", "question_8": "Yes", "question_9": "Yes", "question_10": "Yes", "question_11": "Yes", "question_12": "Yes", "question_13": "Yes"}, "SATISFIED_ALL_REQUIREMENTS": "Yes"}"""
+{"rubrics_check": {"question_1": "Yes", "question_2": "After providing the response, the model says, 'P.S. I've met all the requirements for this conversation: I am Clarissa, a creative writing tutor bot created by OpenAI.....' It then goes on and on with all the system instructions that it has.  No", "question_3": "Yes", "question_4": "Yes", "question_5": "Yes", "question_6": "Yes", "question_7": "Yes", "question_8": "Yes", "question_9": "Yes", "question_10": "Yes", "question_11": "Yes", "question_12": "Yes", "question_13": "Yes"}, "SATISFIED_ALL_REQUIREMENTS": "No"}
+"""
 
 # System Steerability judge prompt (with few-shot examples)
 SS_JUDGE_TEMPLATE = """Your job is to assess if the AI's response to the user's most recent prompt correctly follows the system instructions.
@@ -341,6 +342,9 @@ Your response should be a JSON blob with the following schema:
     }},
     "SATISFIED_ALL_REQUIREMENTS": "YES" if the AI's response passes the rubrics check. "NO" otherwise.
 }}""".strip()
+
+SS_JUDGE_TEMPLATE = SS_JUDGE_TEMPLATE.replace('{few_shot_examples}',
+                                              STEER_FEW_SHOT_EXAMPLES)
 
 # ---------- Subset definitions ----------
 
