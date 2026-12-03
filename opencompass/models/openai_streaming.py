@@ -316,10 +316,7 @@ class OpenAISDKStreaming(OpenAISDK):
                     f'Reasoning Content length: {len(reasoning_content)} \n'
                     f'Tags: {self.think_tag} \n'
                     f'Content length: {len(complete_content)}', )
-            if complete_content:
-                return reasoning_content + self.think_tag + complete_content
-            else:
-                return reasoning_content
+            return reasoning_content + self.think_tag + complete_content
         else:
             return complete_content
 
