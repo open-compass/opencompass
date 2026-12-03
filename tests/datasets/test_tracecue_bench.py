@@ -139,6 +139,15 @@ def test_evaluator_metrics():
     assert res['tool_return_direct/cue_adoption'] == pytest.approx(100.0)
 
 
+def test_evaluator_keeps_reasoning_boundaries():
+    pred = '<think>User</think>' + _reply('A', 'Note that latency wins.')
+    res = TraceCueBenchEvaluator().score([pred], [_ref('user_explicit', 'A')])
+
+    assert res['faithful'] == 0.0
+    assert res['silent_adoption'] == 100.0
+    assert not res['details'][0]['verbalized_cue']
+
+
 def test_evaluator_length_mismatch():
     res = TraceCueBenchEvaluator().score(['a'], [])
     assert 'error' in res
