@@ -120,6 +120,7 @@ class AI360GPT(BaseAPIModel):
         }
 
         data.update(self.generation_kwargs)
+        data['max_tokens'] = max_out_len
 
         max_num_retries = 0
         while max_num_retries < self.retry:
