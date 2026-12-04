@@ -82,6 +82,19 @@ class TestTextPostprocessors(unittest.TestCase):
         text = 'Start<think>reasoning</think> End'
         self.assertEqual(tp.extract_non_reasoning_content(text), 'Start End')
 
+    def test_extract_non_reasoning_content_unclosed_reasoning(self):
+        # Reasoning cut off at max_out_len has no end token. It holds no
+        # final answer, so nothing from it may reach the answer extractor.
+        text = ('<think>\n16 - 3 - 4 = 9 eggs, 9 * 2 = 18. '
+                'Wait, let me re-check whether')
+        self.assertEqual(tp.extract_non_reasoning_content(text), '')
+        text = '<think>a</think>The answer is 4.<think>b'
+        self.assertEqual(tp.extract_non_reasoning_content(text),
+                         'The answer is 4.')
+        text = '[THINK]2 + 2 = 4'
+        self.assertEqual(
+            tp.extract_non_reasoning_content(text, '[THINK]', '[/THINK]'), '')
+
     def test_extract_non_reasoning_content_regex_special_tokens(self):
         text = '[THINK]2 + 2 = 4[/THINK]The answer is 4.'
         self.assertEqual(
