@@ -221,10 +221,13 @@ def post_process_mtbench(judgement: str):
     xxx[[5]]xxx, and extract the score
     """
     judgement = judgement['prediction']
-    pattern = r'Rating:\s*\[\[([\d.]+)\]\]'
+    # The prompt asks for "[[rating]]" (example: "Rating: [[5]]"). Accept the
+    # bare form and markup such as "**Rating:** [[8]]", and score the last
+    # rating, so a rating the judge revised replaces the earlier one.
+    pattern = r'\[\[\s*(\d+(?:\.\d*)?)\s*\]\]'
     matched_result = re.findall(pattern, judgement)
     if matched_result:
-        score = float(matched_result[0])
+        score = float(matched_result[-1])
     else:
         return None
     return {'score': score}
