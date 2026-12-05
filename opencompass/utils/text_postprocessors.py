@@ -239,8 +239,16 @@ def general_eval_wrapper_postprocess(text: str,
 
 
 @TEXT_POSTPROCESSORS.register_module()
-def match_answer_pattern(response_text: str, answer_pattern: str):
-    match = re.search(answer_pattern, response_text)
+def match_answer_pattern(response_text: str,
+                         answer_pattern: str,
+                         match_last: bool = False):
+    """Extract the first match, or the last match when requested."""
+    if match_last:
+        match = None
+        for match in re.finditer(answer_pattern, response_text):
+            pass
+    else:
+        match = re.search(answer_pattern, response_text)
     extracted_answer = match.group(1) if match else ''
     return extracted_answer
 
