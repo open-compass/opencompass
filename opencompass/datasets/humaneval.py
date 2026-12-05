@@ -196,10 +196,13 @@ class HumanEvalPlusEvaluator(BaseEvaluator):
         return results
 
 
-def humaneval_postprocess_v2(text: str) -> str:
+def humaneval_postprocess_v2(text: str, preserve_indent: bool = False) -> str:
+    """Extract code, optionally retaining indentation for continuations."""
     blocks = re.findall(r'```\w*\n(.*?)```', text, re.DOTALL)
     if len(blocks) >= 1:
         text = blocks[0]
+    if preserve_indent:
+        return text.lstrip('\r\n')
     return text.lstrip()
 
 def humaneval_postprocess_v3(text: str) -> str:
