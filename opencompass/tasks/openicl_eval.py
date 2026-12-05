@@ -390,7 +390,8 @@ class OpenICLEvalTask(BaseTask):
                 if pred_sample['rollout']['num_tokens'] > 0:
                     replica_successful_samples += 1
 
-            replica_entropy_nats = replica_total_neg_logprob / replica_total_tokens
+            replica_entropy_nats = (replica_total_neg_logprob / replica_total_tokens
+                                    if replica_total_tokens > 0 else None)
             replica_avg_length = replica_total_tokens / replica_successful_samples if replica_successful_samples > 0 else 0.0
 
             result[f'{i}_th rollout results'] = dict(
@@ -408,7 +409,8 @@ class OpenICLEvalTask(BaseTask):
                 finish_counts[reason] += count
             successful_samples += replica_successful_samples
 
-        entropy_nats = total_neg_logprob / total_tokens
+        entropy_nats = (total_neg_logprob / total_tokens
+                        if total_tokens > 0 else None)
         avg_length = total_tokens / successful_samples if successful_samples > 0 else 0.0
 
         result['total rollout results'] = dict(
