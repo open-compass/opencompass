@@ -6,8 +6,10 @@ from opencompass.registry import TEXT_POSTPROCESSORS
 
 @TEXT_POSTPROCESSORS.register_module('general')
 def general_postprocess(text: str) -> str:
-    # Cut off the first newline, period, or comma
-    truncated_text = re.split(r'[\n.,]', text, 1)[0]
+    # Cut off the first newline, period, or comma. A period or comma between
+    # two digits is part of a number (1,000 or 3.14), not the end of a clause.
+    truncated_text = re.split(r'\n|(?<!\d)[.,]|[.,](?!\d)', text,
+                              maxsplit=1)[0]
 
     # Remove punctuation
     no_punctuation = re.sub(r'[^\w\s]', '', truncated_text)
