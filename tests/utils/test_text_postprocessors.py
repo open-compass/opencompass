@@ -75,6 +75,24 @@ class TestTextPostprocessors(unittest.TestCase):
         self.assertEqual(tp.match_answer_pattern(text, r'answer: (\d+)'),
                          '123')
 
+    def test_match_answer_pattern_last(self):
+        pattern = r'(?i)ANSWER\s*:\s*([A-P])'
+        cases = [
+            ('Initially ANSWER: A\nAfter checking:\nANSWER: C', 'A', 'C'),
+            ('ANSWER: B', 'B', 'B'),
+            ('reasoning\nanswer : p', 'p', 'p'),
+            ('no answer', '', ''),
+            ('ANSWER: A\nANSWER: A', 'A', 'A'),
+            ('ANSWER: A\nANSWER: C\n', 'A', 'C'),
+        ]
+        for response, first, last in cases:
+            with self.subTest(response=response):
+                self.assertEqual(tp.match_answer_pattern(response, pattern),
+                                 first)
+                self.assertEqual(
+                    tp.match_answer_pattern(response, pattern, match_last=True),
+                    last)
+
     def test_extract_non_reasoning_content(self):
         text = 'This is a test.</think> How are you?'
         self.assertEqual(tp.extract_non_reasoning_content(text),
