@@ -21,8 +21,7 @@ class TestRolloutEntropy(unittest.TestCase):
 
     def _aggregate(self, rows, n=1):
         task = SimpleNamespace(dataset_cfg={'n': n})
-        result = OpenICLEvalTask._sum_rollout(task, rows, [{}] * len(rows),
-                                             {})
+        result = OpenICLEvalTask._sum_rollout(task, rows, [{}] * len(rows), {})
         # Missing entropy is JSON null, not NaN or Infinity.
         json.dumps(result, allow_nan=False)
         return result
@@ -47,8 +46,8 @@ class TestRolloutEntropy(unittest.TestCase):
 
     def test_valid_replicas(self):
         result = self._aggregate([self._row(2, 1.0), self._row(4, 3.0)], n=2)
-        self.assertAlmostEqual(
-            result['total rollout results']['entropy_nats'], 4.0 / 6.0)
+        self.assertAlmostEqual(result['total rollout results']['entropy_nats'],
+                               4.0 / 6.0)
 
     def test_empty_rollout(self):
         result = self._aggregate([])
