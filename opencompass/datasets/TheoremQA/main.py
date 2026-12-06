@@ -34,7 +34,7 @@ def TheoremQA_postprocess_v4(text: str) -> str:
     # First clean the answer text
     answer = utils.answer_clean(["The answer is:", "The answer is", "the answer is"], text)
     # Remove LaTeX delimiters \( and \) and strip whitespace
-    answer = answer.strip('\\(').strip('\\)').strip()
+    answer = re.sub(r'^\s*\\\(|\\\)\s*$', '', answer).strip()
     return answer
 
 
