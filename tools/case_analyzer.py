@@ -46,8 +46,8 @@ class BadcaseShower:
         # Load Dataset
         self.eval_cfg = self.dataset_cfg.get('eval_cfg')
         self.ds_split = self.eval_cfg.get('ds_split', None)
-        self.ds_column = self.eval_cfg.get('ds_column') or (self.dataset_cfg.get(
-            'reader_cfg') or {}).get('output_column')
+        self.ds_column = self.eval_cfg.get('ds_column') or (
+            self.dataset_cfg.get('reader_cfg') or {}).get('output_column')
 
     def run(self):
         filename = get_infer_output_path(
@@ -66,7 +66,8 @@ class BadcaseShower:
             try:
                 dataset = dataset.dataset[self.ds_split]
             except KeyError:
-                print(f'split {self.ds_split} not found in the dataset, '
+                print(f'split {self.ds_split} not found '
+                      'in the dataset, '
                       'falling back to the evaluation split')
                 dataset = dataset.test
         else:
@@ -105,8 +106,8 @@ class BadcaseShower:
                 self.eval_cfg['pred_postprocessor']['type'])
             pred_strs = [proc(s) for s in pred_strs]
 
-        references = (dataset[self.ds_column]
-                      if self.ds_column else [None] * len(pred_strs))
+        references = (dataset[self.ds_column] if self.ds_column else [None] *
+                      len(pred_strs))
 
         if len(pred_strs) != len(references):
             print('length mismatch')
