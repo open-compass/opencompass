@@ -1,7 +1,10 @@
 """Unit tests for text_postprocessors."""
 
 import unittest
+from pathlib import Path
 from unittest.mock import patch
+
+from mmengine.config import Config
 
 from opencompass.utils import text_postprocessors as tp
 
@@ -90,8 +93,38 @@ class TestTextPostprocessors(unittest.TestCase):
                 self.assertEqual(tp.match_answer_pattern(response, pattern),
                                  first)
                 self.assertEqual(
-                    tp.match_answer_pattern(response, pattern, match_last=True),
-                    last)
+                    tp.match_answer_pattern(response, pattern,
+                                            match_last=True), last)
+
+    def test_mmlu_pro_config_postprocessor(self):
+        root = Path(__file__).resolve().parents[2]
+        path = (root / 'opencompass/configs/datasets/mmlu_pro' /
+                'mmlu_pro_0shot_cot_gen_08c1de.py')
+        config = Config.fromfile(path)
+        postprocessor = config.mmlu_pro_datasets[0].eval_cfg.pred_postprocessor
+        processor = postprocessor.type
+        kwargs = {
+            key: value
+            for key, value in postprocessor.items() if key != 'type'
+        }
+        if isinstance(processor, str):
+            self.assertEqual(processor.split('.')[-1], 'match_answer_pattern')
+            processor = tp.match_answer_pattern
+        cases = [
+            ('ANSWER: A\nANSWER: c\n', 'C'),
+            ('answer: p.\nMore explanation', 'P'),
+            ('ANSWER: A\nANSWER: Paris', 'A'),
+            ("ANSWER: C\nANSWER: Let's think", 'C'),
+            ('ANSWER: A\nNOTANSWER: C', 'A'),
+            ('ANSWER:\nD', ''),
+            ('ANSWER: Q', ''),
+            ('ANSWER: İ', ''),
+            ('ANSWER: Pérou', ''),
+            ('No answer given', ''),
+        ]
+        for response, expected in cases:
+            with self.subTest(response=response):
+                self.assertEqual(processor(response, **kwargs), expected)
 
     def test_extract_non_reasoning_content(self):
         text = 'This is a test.</think> How are you?'
