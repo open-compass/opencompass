@@ -82,6 +82,5 @@ arxivmath_1026_datasets = [
         reader_cfg=arxivmath_1026_reader_cfg,
         infer_cfg=arxivmath_1026_infer_cfg,
         eval_cfg=arxivmath_1026_eval_cfg,
-        n=4,
     )
 ]
