@@ -768,6 +768,11 @@ DATASETS_MAPPING = {
 }
 
 DATASETS_URL = {
+    "/MolecularIQ": {
+        "url":
+        "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/MolecularIQ.zip",
+        "md5": "1e73e90a7231bb19de0604798334b558",
+    },
     "/LogiQA": {
         "url": "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/LogiQA.zip",
         "md5": "98bb4e8bf45a9f84008429110644d37f",
