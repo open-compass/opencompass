@@ -1333,6 +1333,12 @@
     paper: https://arxiv.org/abs/2605.00674
     configpath: ''
     configpath_llmjudge: opencompass/configs/datasets/arxivmath/arxivmath_llmjudge_rawprompt_gen.py
+- brokenarxiv:
+    name: BrokenArXiv
+    category: Math
+    paper: https://arxiv.org/abs/2605.00674
+    configpath: ''
+    configpath_llmjudge: opencompass/configs/datasets/brokenarxiv/brokenarxiv_1026_llmjudge_rawprompt_gen.py
 - atlas:
     name: ATLAS
     category: Science
@@ -1558,6 +1564,18 @@
     paper: https://aclanthology.org/2024.findings-acl.574/
     configpath: ''
     configpath_llmjudge: opencompass/configs/datasets/SumSurvey/sumsurvey_llmjudge_gen.py
+- fatex:
+    name: FATE-X
+    category: Math / Formal Theorem Proving (Lean 4)
+    paper: https://arxiv.org/abs/2511.02872
+    configpath: opencompass/configs/datasets/FATE/fatex_100_gen.py
+    configpath_llmjudge: ''
+- fateh:
+    name: FATE-H
+    category: Math / Formal Theorem Proving (Lean 4)
+    paper: https://arxiv.org/abs/2511.02872
+    configpath: opencompass/configs/datasets/FATE/fateh_100_gen.py
+    configpath_llmjudge: ''
 - scholarqa_qasa:
     name: ScholarQA-QASA
     category: Scientific QA / Long Document

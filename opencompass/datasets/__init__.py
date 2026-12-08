@@ -23,6 +23,7 @@ from .beyondaime import *  # noqa: F401, F403
 from .bigcodebench import *  # noqa: F401, F403
 from .biodata import *  # noqa: F401, F403
 from .boolq import *  # noqa: F401, F403
+from .brokenarxiv import *  # noqa: F401, F403
 from .bustum import *  # noqa: F401, F403
 from .BuySideFinBench import *  # noqa: F401, F403
 from .c3 import *  # noqa: F401, F403
@@ -72,6 +73,7 @@ from .eese.eese import *  # noqa: F401, F403
 from .eprstmt import *  # noqa: F401, F403
 from .ethics import *  # noqa: F401, F403
 from .fake_alignment import *  # noqa: F401, F403
+from .FATE import *  # noqa: F401, F403
 from .FinanceIQ import *  # noqa: F401, F403
 from .flores import *  # noqa: F401, F403
 from .game24 import *  # noqa: F401, F403
