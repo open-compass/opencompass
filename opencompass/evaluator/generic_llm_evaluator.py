@@ -104,8 +104,6 @@ class GenericLLMEvaluator(BaseEvaluator):
 
         # -------------- Build Inferencer ----------------
         self.build_inferencer()
-        # ---------------- Process Predictions ------------------
-        predictions = self.pred_postprocess(predictions)
 
         # For Single Round Dialogue
         prediction_dict = {'prediction': predictions, 'obj_gold': references}
