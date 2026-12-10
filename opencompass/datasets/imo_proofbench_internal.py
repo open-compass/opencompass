@@ -1,18 +1,3 @@
-"""IMO-ProofBench-Internal: 60 natural-language proof problems judged by an
-LLM.
-
-The candidate sees only the problem statement.  The judge receives the
-problem, the reference solution, the per-question grading criteria and the
-candidate proof wrapped step by step as ``<step0> ... </step0>``, exactly as
-in the pinned internal verifier prompt.  Every prediction is graded by a
-single judge model ``num_judges`` times; the votes are fused with the local
-rule:
-
-* any ``first_error_step != -1`` vote   -> the proof is wrong;
-* otherwise any ``first_error_step == -1`` vote -> the proof is correct;
-* otherwise (all votes unparsable)      -> the proof is wrong.
-"""
-
 import json
 import os.path as osp
 import re
@@ -59,8 +44,8 @@ def wrap_steps(text: str) -> str:
     """Wrap a proof as ``<step0> ... </step0>`` blocks, as the internal
     protocol does."""
     steps = extract_steps(text) or [text]
-    return '\n\n'.join(
-        f'<step{i}>\n\n{step}\n\n</step{i}>' for i, step in enumerate(steps))
+    return '\n\n'.join(f'<step{i}>\n\n{step}\n\n</step{i}>'
+                       for i, step in enumerate(steps))
 
 
 def parse_vote(text: Optional[str]) -> Optional[bool]:
@@ -137,18 +122,18 @@ class IMOProofBenchInternalEvaluator(GenericLLMEvaluator):
             logger.info('IMO-ProofBench-Internal judge details will be saved '
                         f'at: {output_path}')
             from opencompass.datasets.lmeval import LMEvalDataset
-            dataset = LMEvalDataset(
-                reader_cfg=dict(input_columns=[
-                    'problem', 'human_solution', 'evaluation_criteria',
-                    'solution'
-                ],
-                                output_column=None,
-                                train_split='test'),
-                **{
-                    key: [entry[key] for entry in entries]
-                    for key in ('problem', 'human_solution',
-                                'evaluation_criteria', 'solution')
-                })
+            dataset = LMEvalDataset(reader_cfg=dict(input_columns=[
+                'problem', 'human_solution', 'evaluation_criteria', 'solution'
+            ],
+                                                    output_column=None,
+                                                    train_split='test'),
+                                    **{
+                                        key: [entry[key] for entry in entries]
+                                        for key in ('problem',
+                                                    'human_solution',
+                                                    'evaluation_criteria',
+                                                    'solution')
+                                    })
             judge_cfg = ConfigDict(self.judge_cfg or self.default_judge_cfg)
             model = build_model_from_cfg(model_cfg=judge_cfg)
             out_dir, out_name = osp.split(output_path)
@@ -178,10 +163,14 @@ class IMOProofBenchInternalEvaluator(GenericLLMEvaluator):
             proof = wrap_steps(pred)
             for _ in range(self.num_judges):
                 entries.append({
-                    'problem': row['problem'],
-                    'human_solution': row['solution'],
-                    'evaluation_criteria': row['evaluation_criteria'],
-                    'solution': proof,
+                    'problem':
+                    row['problem'],
+                    'human_solution':
+                    row['solution'],
+                    'evaluation_criteria':
+                    row['evaluation_criteria'],
+                    'solution':
+                    proof,
                 })
 
         outputs = self._judge(entries, 'judge')
@@ -200,16 +189,20 @@ class IMOProofBenchInternalEvaluator(GenericLLMEvaluator):
             correct = fuse_votes(votes)
             correct_total += int(correct)
             details.append({
-                'problem_id': row['problem_id'],
-                'split': row['split'],
-                'pred': pred,
+                'problem_id':
+                row['problem_id'],
+                'split':
+                row['split'],
+                'pred':
+                pred,
                 'judge_votes': [
                     'none' if vote is None else
                     ('correct' if vote else 'incorrect') for vote in votes
                 ],
-                'judge_outputs': judge_outputs[start:start +
-                                               self.num_judges],
-                'correct': correct,
+                'judge_outputs':
+                judge_outputs[start:start + self.num_judges],
+                'correct':
+                correct,
             })
 
         total = len(predictions)
