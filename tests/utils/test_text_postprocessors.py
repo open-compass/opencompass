@@ -13,6 +13,29 @@ class TestTextPostprocessors(unittest.TestCase):
         text = 'The quick brown'
         self.assertEqual(tp.general_postprocess(text), 'quick brown')
 
+    def test_general_postprocess_keeps_numbers_whole(self):
+        # A period or comma between two digits belongs to the number.
+        cases = [
+            ('1,000', '1000'),
+            ('3.62', '362'),
+            ('30,000 people, mostly children.', '30000 people'),
+            ('It cost $1.5 million.', 'It cost 15 million'),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(tp.general_postprocess(text), expected)
+
+    def test_general_postprocess_cuts_at_the_end_of_a_clause(self):
+        cases = [
+            ('Paris, France.', 'Paris'),
+            ('In 1999, the war ended.', 'In 1999'),
+            ('It ended in 1999. Then', 'It ended in 1999'),
+            ('first line\nsecond line', 'first line'),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(tp.general_postprocess(text), expected)
+
     @patch('jieba.cut')
     def test_general_cn_postprocess(self, mock_cut):
         mock_cut.return_value = ['今', '天', '天', '气', '好']
