@@ -205,16 +205,28 @@ class RougeEvaluator(HuggingfaceEvaluator):
                  pred_postprocessor: Optional[ConfigDict] = None) -> None:
         super().__init__(metric='rouge', pred_postprocessor=pred_postprocessor)
 
+    def _preprocess(self, predictions: List, references: List) -> dict:
+        """Ask for per-example scores, so the point score is their mean.
+
+        The metric's default aggregate is the midpoint of a bootstrap, which
+        changes when the same examples are given in a different order.
+        """
+        return {
+            'predictions': predictions,
+            'references': references,
+            'use_aggregator': False,
+        }
+
     def _postprocess(self, scores: dict) -> dict:
         """Postprocess for final scores.
 
         Args:
-            scores (dict): Dict of calculated scores of metrics.
+            scores (dict): Dict of per-example scores of metrics.
 
         Returns:
-            dict: postprocessed scores.
+            dict: postprocessed scores, the mean of each metric times 100.
         """
-        return {k: v * 100 for k, v in scores.items()}
+        return {k: float(np.mean(v)) * 100 for k, v in scores.items()}
 
 
 @ICL_EVALUATORS.register_module()
