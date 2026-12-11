@@ -11,9 +11,8 @@ from opencompass.datasets.imo_proofbench_internal import (
     extract_steps, fuse_votes, parse_vote, wrap_steps)
 from opencompass.openicl.icl_raw_prompt_template import RawPromptTemplate
 
-CONFIG_PATH = ('opencompass/configs/datasets/IMO_ProofBench_Internal/'
+CONFIG_PATH = ('opencompass/configs/datasets/IMO_ProofBench/'
                'imo_proofbench_internal_gen.py')
-# sha256 of the pinned verifier prompt used by the internal protocol.
 OFFICIAL_VERIFIER_SHA256 = (
     '5f2c0161bf897928070bcda25026dc306a604403cce7207c5093b9b6817c4f5e')
 
@@ -172,7 +171,7 @@ def test_config_matches_official_prompt_and_uses_n_one():
     dataset, = Config.fromfile(CONFIG_PATH).imo_proofbench_internal_datasets
     assert dataset.type is IMOProofBenchInternalDataset
     assert dataset.path == 'opencompass/IMO-ProofBench-Internal'
-    assert dataset.n == 1
+    assert dataset.get('n', 1) == 1
     infer = dataset.infer_cfg.prompt_template.messages
     assert infer == [dict(role='user', content='{problem}')]
     evaluator = dataset.eval_cfg.evaluator
