@@ -49,7 +49,9 @@ for category in categories:
         evaluator=dict(type=AccEvaluator),
         pred_postprocessor=dict(
             type=match_answer_pattern,
-            answer_pattern=r'(?i)ANSWER\s*:\s*([A-P])')
+            answer_pattern=r"\b(?i:ANSWER)[ \t]*:[ \t]*([A-Pa-p])\b(?!['’])",
+            match_last=True,
+            uppercase=True)
     )
 
     mmlu_pro_datasets.append(
