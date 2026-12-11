@@ -170,13 +170,18 @@ class MATHDataset(BaseDataset):
         return dataset
 
 
+def _split_sentences(text: str):
+    """Split ``text`` on periods, keeping decimal points such as ``3.5``."""
+    return re.split(r'(?<!\d)\.|\.(?!\d)', text)
+
+
 @TEXT_POSTPROCESSORS.register_module('math_postprocess')
 def math_postprocess(text: str) -> str:
 
-    for maybe_ans in text.split('.'):
+    for maybe_ans in _split_sentences(text):
         if 'final answer' in maybe_ans.lower():
             return normalize_final_answer(maybe_ans)
-    return normalize_final_answer(text.split('.')[0])
+    return normalize_final_answer(_split_sentences(text)[0])
     # return normalize_final_answer(
     #     text.split('Final Answer: ', 1)[-1].split('\n\n')[0])
 
@@ -194,11 +199,11 @@ def math_postprocess_v2(text: str) -> str:
     if cand_ans:
         return cand_ans
 
-    for maybe_ans in text.split('.'):
+    for maybe_ans in _split_sentences(text):
         # if 'final answer' in maybe_ans.lower():
         if re.search('final answer|answer is', maybe_ans.lower()):
             return normalize_final_answer(maybe_ans)
-    return normalize_final_answer(text.split('.')[0])
+    return normalize_final_answer(_split_sentences(text)[0])
 
 
 @ICL_EVALUATORS.register_module()
