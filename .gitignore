@@ -134,3 +134,7 @@ turbomind/
 
 # aliyun
 core.*
+
+# Bundled TraceCue-Bench scenarios (small, versioned with the code)
+!opencompass/datasets/tracecue_bench_data/
+!opencompass/datasets/tracecue_bench_data/*.json
