@@ -195,7 +195,8 @@ from .ruler import *  # noqa: F401, F403
 from .s2_tomg_bench import *  # noqa: F401, F403
 from .safety import *  # noqa: F401, F403
 from .scholarqa_qasa import *  # noqa: F401, F403
-from .scibench import ScibenchDataset, scibench_postprocess  # noqa: F401, F403
+from .scibench import ScibenchDataset  # noqa: F401
+from .scibench import ScibenchEvaluator, scibench_postprocess  # noqa: F401
 from .scicode import *  # noqa: F401, F403
 from .SciEval import SciEvalDataset  # noqa: F401
 from .SciKnowEval import *  # noqa: F401, F403

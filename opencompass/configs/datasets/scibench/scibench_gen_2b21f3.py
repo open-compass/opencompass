@@ -2,8 +2,7 @@ import os
 from opencompass.openicl.icl_prompt_template import PromptTemplate
 from opencompass.openicl.icl_retriever import ZeroRetriever
 from opencompass.openicl.icl_inferencer import GenInferencer
-from opencompass.openicl.icl_evaluator import AccEvaluator
-from opencompass.datasets import ScibenchDataset, scibench_postprocess
+from opencompass.datasets import ScibenchDataset, ScibenchEvaluator, scibench_postprocess
 
 scibench_reader_cfg = dict(input_columns=['question'], output_column='answer')
 
@@ -54,7 +53,7 @@ for prompt_type in ['zs', 'zs-cot', 'fs', 'fs-cot']:
         )
 
         scibench_eval_cfg = dict(
-            evaluator=dict(type=AccEvaluator),
+            evaluator=dict(type=ScibenchEvaluator),
             pred_postprocessor=dict(type=scibench_postprocess))
 
 
