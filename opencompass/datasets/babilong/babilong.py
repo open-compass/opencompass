@@ -4,7 +4,8 @@ import os
 
 from datasets import Dataset
 
-from opencompass.datasets.babilong.babilong_utils import compare_answers
+from opencompass.datasets.babilong.babilong_utils import (TASK_LABELS,
+                                                          compare_answers)
 from opencompass.datasets.babilong.prompts import (DEFAULT_PROMPTS,
                                                    DEFAULT_TEMPLATE,
                                                    get_formatted_input)
@@ -74,7 +75,12 @@ class BabiLongDataset(BaseDataset):
 
         data = []
         for sample in task_data:
-            tmp_data = {'prompt': [], 'answer': []}
+            tmp_data = {
+                'prompt': [],
+                'answer': [],
+                'question': sample['question'],
+                'task': task,
+            }
             target = sample['target']
             context = sample['input']
             question = sample['question']
@@ -96,11 +102,12 @@ class BabiLongDataset(BaseDataset):
 
 class BabiLongEvaluator(BaseEvaluator):
 
-    def score(self, predictions, gold):
-        assert len(predictions) == len(gold)
+    def score(self, predictions, gold, test_set):
+        assert len(predictions) == len(gold) == len(test_set)
         score = (sum([
-            compare_answers(str(ref[0]), pred)
-            for pred, ref in zip(predictions, gold)
+            compare_answers(str(ref[0]), pred, sample['question'],
+                            TASK_LABELS[sample['task']])
+            for pred, ref, sample in zip(predictions, gold, test_set)
         ]) / len(predictions) * 100)
         result = {'score': round(score, 2)}
         return result
