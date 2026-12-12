@@ -22,10 +22,12 @@ class LVEvalcmrcDataset(BaseDataset):
             context = dataset[split]['context'][i]
             answers = dataset[split]['answers'][i]
             confusing_facts = dataset[split]['confusing_facts'][i]
+            # CMRC has no answer keywords; LVEvalOPTF1Evaluator expects
+            # them after the answers, and falls back to each answer.
             raw_data.append({
                 'input': question,
                 'context': context,
-                'answers': answers,
+                'answers': answers + [''],
                 'confusing_facts': confusing_facts,
             })
         dataset[split] = Dataset.from_list(raw_data)
