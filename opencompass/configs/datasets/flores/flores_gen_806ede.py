@@ -146,10 +146,12 @@ for _flores_subtask in _flores_subtasks:
     flores_eval_cfg = dict(
         evaluator=dict(type=BleuEvaluator),
         pred_role='BOT',
+        pred_postprocessor=dict(type='flores'),
+        dataset_postprocessor=dict(type='flores'),
     )
     if _tgt == 'zho_simpl':
-        flores_eval_cfg['pred_postprocessor'] = dict(type='flores')
-        flores_eval_cfg['dataset_postprocessor'] = dict(type='flores')
+        flores_eval_cfg['pred_postprocessor'] = dict(type='flores-chinese')
+        flores_eval_cfg['dataset_postprocessor'] = dict(type='flores-chinese')
     flores_datasets.append(
         dict(
             abbr=f'flores_100_{_src}-{_tgt}',
