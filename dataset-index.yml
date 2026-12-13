@@ -1582,3 +1582,9 @@
     paper: ''
     configpath: ''
     configpath_llmjudge: opencompass/configs/datasets/ScholarQA_QASA/scholarqa_qasa_llmjudge_gen.py
+- medroundsqa:
+    name: MedRoundsQA
+    category: Knowledge / Medicine
+    paper: https://arxiv.org/abs/2609.12851
+    configpath: ''
+    configpath_llmjudge: opencompass/configs/datasets/MedRoundsQA/medroundsqa_llmjudge_gen.py
