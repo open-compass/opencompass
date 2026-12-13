@@ -46,7 +46,8 @@ def _verify_worker(pred, ref, queue):
             extraction_mode='first_match',
         )
 
-        answer_correct = float(verify(answer_parsed, gold_parsed))
+        # Math-Verify uses the reference to decide how to compare relations.
+        answer_correct = float(verify(gold_parsed, answer_parsed))
         queue.put(('ok', answer_correct, str(answer_parsed), str(gold_parsed)))
     except Exception as e:
         queue.put(('error', str(e)))
