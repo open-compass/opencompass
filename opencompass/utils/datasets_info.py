@@ -543,6 +543,12 @@ DATASETS_MAPPING = {
         "hf_id": "",
         "local": "./data/sumsurvey/sumsurvey.jsonl",
     },
+    "opencompass/AdvancedMathBench": {
+        "ms_id": "",
+        "hf_id": "",
+        "local": "./data/AdvancedMathBench/"
+                 "mathproofbench_proverbench_num245_0928rc1.jsonl",
+    },
     "opencompass/cmo_fib": {
         "ms_id": "",
         "hf_id": "",
