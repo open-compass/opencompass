@@ -297,10 +297,9 @@ class AdvancedMathBenchEvaluator(GenericLLMEvaluator):
                 continue
             states[owner]['votes'].append(value)
 
-        groups: Dict[int, List[List[int]]] = {
-            idx: []
-            for idx in range(real_size)
-        }
+        groups: Dict[int,
+                     List[List[int]]] = {idx: []
+                                         for idx in range(real_size)}
         domains = {}
         for i, row in enumerate(test_set):
             if row_idx[i] == i % real_size:
