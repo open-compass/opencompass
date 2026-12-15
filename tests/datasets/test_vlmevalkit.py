@@ -601,6 +601,39 @@ class TestVLMEvalKitEvaluator(unittest.TestCase):
             self.assertEqual(raw_metrics['flattened']['split=dev|Overall'],
                              0.5)
 
+    def test_percentage_configs_keep_official_scores(self):
+        configs = (Path(__file__).resolve().parents[2] / 'opencompass' /
+                   'configs' / 'datasets')
+        cases = [
+            ('SFE', dict(split='none', Overall=0.5),
+             {'Overall Acc': 0.5}, {'split=none|Overall': 0.5}),
+            ('SciDocBench', dict(Category='Overall (answer)', Num=2, Score=50),
+             {'Overall Answer Score': 50}, {
+                 'Category=Overall (answer)|Score': 50,
+                 'Category=Overall (answer)|Num': 2,
+             }),
+        ]
+        for name, raw_row, primary, expected in cases:
+            with self.subTest(dataset=name), tempfile.TemporaryDirectory() as tmp:
+                config = Config.fromfile(configs / name /
+                                         f'{name}_vlmevalkit_gen.py')
+                kwargs = dict(config.eval_cfg.evaluator)
+                evaluator_class = kwargs.pop('type')
+                evaluator = evaluator_class(**kwargs)
+                evaluator._out_dir = tmp
+                test_set = Dataset.from_list([
+                    dict(sample_id=f'{name}:{i}', vlmeval_index=i,
+                         dataset_name=name) for i in (101, 202)
+                ])
+                self.fake.evaluate = lambda *_: pd.DataFrame([raw_row])
+                self.fake.report_primary_metric = lambda _: primary
+                with patch(
+                        'opencompass.evaluator.vlmevalkit.build_vlmeval_dataset',
+                        return_value=self.fake), patch.object(pd.DataFrame,
+                                                              'to_excel'):
+                    result = evaluator.score(['one', 'two'], test_set)
+                self.assertEqual(result, {**expected, **primary})
+
     def test_invalid_prediction_alignment_fails(self):
         cases = [
             (['A'], self.ids, [101, 202],

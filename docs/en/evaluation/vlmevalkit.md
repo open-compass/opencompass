@@ -79,3 +79,5 @@ Assume the configured `work_dir` is `outputs/mmbench_vlmevalkit` and the model a
 - **Summary:** CSV aggregate table under `<exp_dir>/summary/`.
 
 Metric names follow flattened official VLMEvalKit output, including group columns and Overall, and values are normalized to percentages. Dataset official logic determines the primary metric. Any empty sample prediction makes scoring fail because official scoring requires a complete prediction sequence.
+
+SFE and SciDocBench already return percentage scores. Their evaluator configs set `metrics_are_percentages=True` to keep the official values. Set this option on other VLMEvalKit evaluator configs whose scores already use the 0–100 scale.
