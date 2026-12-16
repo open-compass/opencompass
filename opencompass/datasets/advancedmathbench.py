@@ -308,9 +308,10 @@ class AdvancedMathBenchEvaluator(GenericLLMEvaluator):
         for state in states:
             groups[state['idx']].append(state['votes'])
 
-        problem_scores = [
-            group_scores(groups[idx]) for idx in range(real_size)
-        ]
+        problem_scores = [{
+            key: value * 100
+            for key, value in group_scores(groups[idx]).items()
+        } for idx in range(real_size)]
 
         results = {}
         for domain in ['all'] + sorted(set(domains.values())):
