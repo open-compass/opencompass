@@ -1,6 +1,7 @@
 import os
 import os.path as osp
 import random
+import re
 import subprocess
 import time
 import uuid
@@ -15,6 +16,34 @@ from opencompass.registry import RUNNERS, TASKS
 from opencompass.utils import get_logger
 
 from .base import BaseRunner
+
+RJob_TERMINAL_STATUSES = {'FINISHED', 'STOPPED', 'FAILED', 'CANCELLED'}
+
+RJob_STATUS_KEYWORDS = (
+    ('inqueue', 'Inqueue'),
+    ('unknown', 'Unknown'),
+    ('starting', 'Starting'),
+    ('pending', 'Pending'),
+    ('running', 'Running'),
+    ('timeout', 'Timeout'),
+    ('restarting', 'Restarting'),
+    ('queued', 'Queued'),
+    ('suspended', 'Suspended'),
+    ('submitted', 'Submitted'),
+    ('succeeded', 'FINISHED'),
+    ('stopped', 'STOPPED'),
+    ('failed', 'FAILED'),
+    ('cancelled', 'CANCELLED'),
+)
+
+DEFAULT_STATUS_QUERY_TIMEOUT = 600
+DEFAULT_STATUS_QUERY_INTERVAL = 10
+
+_SECRET_PATTERN = re.compile(
+    r'(?i)\b(token|password|passwd|secret|authorization|api[_-]?key|'
+    r'access[_-]?key)\b(\s*[:=]\s*)(\S+)')
+_ANSI_PATTERN = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+_CONTROL_PATTERN = re.compile(r'[\x00-\x08\x0b-\x1f\x7f]')
 
 
 @RUNNERS.register_module()
@@ -56,6 +85,13 @@ class RJOBRunner(BaseRunner):
         self.keep_tmp_file = keep_tmp_file
         self.phase = phase
 
+        self.status_query_timeout = int(
+            rjob_cfg.get('status_query_timeout',
+                         DEFAULT_STATUS_QUERY_TIMEOUT))
+        self.status_query_interval = int(
+            rjob_cfg.get('status_query_interval',
+                         DEFAULT_STATUS_QUERY_INTERVAL))
+
     def launch(self, tasks: List[Dict[str, Any]]) -> List[Tuple[str, int]]:
         """Launch multiple tasks."""
         if not self.debug:
@@ -69,13 +105,52 @@ class RJOBRunner(BaseRunner):
             status = [self._launch(task, random_sleep=True) for task in tasks]
         return status
 
-    def _run_task(self, task_name, log_path, poll_interval=60):
-        """Poll rjob status until both active and pending are 0.
+    @staticmethod
+    def _parse_status(output: str) -> Optional[str]:
 
-        Break if no dict line is found.
-        """
         logger = get_logger()
+        for line in output.splitlines():
+            logger.info(f'line: {line}')
+            lower_line = line.lower()
+            if 'rjob oc-infer' not in lower_line and \
+                    'rjob oc-eval' not in lower_line:
+                continue
+            for keyword, status in RJob_STATUS_KEYWORDS:
+                if keyword in lower_line:
+                    return status
+            logger.warning(f'Unrecognized status in: {line}')
+        return None
+
+    @staticmethod
+    def _sanitize_output(text: Optional[str], limit: int = 2000) -> str:
+
+        if not text or not text.strip():
+            return '<empty>'
+        text = _ANSI_PATTERN.sub('', text)
+        text = _CONTROL_PATTERN.sub(' ', text)
+        text = _SECRET_PATTERN.sub(r'\1\2<redacted>', text)
+        text = re.sub(r'\n{3,}', '\n\n', text).strip()
+        if len(text) > limit:
+            text = (text[:limit] +
+                    f'...<truncated {len(text) - limit} chars>')
+        return text
+
+    def _run_task(self,
+                  task_name,
+                  log_path,
+                  poll_interval=60,
+                  status_query_timeout=None,
+                  status_query_interval=None):
+
+        logger = get_logger()
+        if status_query_timeout is None:
+            status_query_timeout = self.status_query_timeout
+        if status_query_interval is None:
+            status_query_interval = self.status_query_interval
         status = None
+        first_miss = None
+        last_miss = None
+        miss_started_at = None
         time.sleep(1)
         while True:
             get_cmd = f'rjob get {task_name}'
@@ -83,83 +158,64 @@ class RJOBRunner(BaseRunner):
                                         shell=True,
                                         text=True,
                                         capture_output=True)
-            output = get_result.stdout
+            output = get_result.stdout or ''
+            stderr = get_result.stderr or ''
             if log_path:
                 with open(log_path, 'a', encoding='utf-8') as f:
                     f.write(f'\n[rjob get] {output}\n')
+                    f.write(f'[rjob get] returncode={get_result.returncode}\n')
+                    if stderr:
+                        f.write('[rjob get] stderr: '
+                                f'{self._sanitize_output(stderr)}\n')
 
-            # check if the command is executed successfully
             if get_result.returncode != 0:
-                logger.error(f'rjob get command failed: {get_result.stderr}')
-                logger.info('retrying...')
-                status = 'ERROR'
-                continue
+                logger.error(f'rjob get command failed for {task_name} '
+                             f'(returncode={get_result.returncode}): '
+                             f'{self._sanitize_output(stderr)}')
+                status = None
+            else:
+                status = self._parse_status(output)
 
-            found_dict = False
-            for line in output.splitlines():
-                logger.info(f'line: {line}')
-                line = line.lower()
-                if 'rjob oc-infer' not in line and 'rjob oc-eval' not in line:
-                    continue
-                if 'inqueue' in line:
-                    status = 'Inqueue'
-                    found_dict = True
-                    break
-                if 'unknown' in line:
-                    status = 'Unknown'
-                    found_dict = True
-                    break
-                if 'starting' in line:
-                    status = 'Starting'
-                    found_dict = True
-                    break
-                if 'pending' in line:
-                    status = 'Pending'
-                    found_dict = True
-                    break
-                if 'running' in line:
-                    status = 'Running'
-                    found_dict = True
-                    break
-                if 'timeout' in line:
-                    status = 'Timeout'
-                    found_dict = True
-                    break
-                if 'restarting' in line:
-                    status = 'Restarting'
-                    found_dict = True
-                    break
-                if 'queued' in line:
-                    status = 'Queued'
-                    found_dict = True
-                    break
-                if 'suspended' in line:
-                    status = 'Suspended'
-                    found_dict = True
-                    break
-                if 'submitted' in line:
-                    status = 'Submitted'
-                    found_dict = True
-                    break
-                if 'succeeded' in line:
-                    status = 'FINISHED'
-                    break
-                if 'stopped' in line:
-                    status = 'STOPPED'
-                    break
-                if 'failed' in line or 'failed' in line:
-                    status = 'FAILED'
-                    break
-                if 'cancelled' in line:
-                    status = 'CANCELLED'
-                    break
-                logger.warning(f'Unrecognized status in: {output}')
-            if found_dict:
+            if status is not None:
+                miss_started_at = None
+                first_miss = None
+                last_miss = None
+                if status in RJob_TERMINAL_STATUSES:
+                    logger.info(f'[RJOB] Final status returned: {status}')
+                    return status
+                logger.info(f'[RJOB] Status {status}, keep polling')
                 time.sleep(poll_interval)
                 continue
-            break
-        logger.info(f'[RJOB] Final status returned: {status}')
-        return status
+
+            query_output = get_result.stderr or output
+            miss = (get_result.returncode,
+                    self._sanitize_output(query_output))
+            now = time.monotonic()
+            if first_miss is None:
+                first_miss = miss
+            last_miss = miss
+            if miss_started_at is None:
+                miss_started_at = now
+            elapsed = now - miss_started_at
+            if elapsed >= status_query_timeout:
+                first_rc, first_output = first_miss
+                last_rc, last_output = last_miss
+                message = (
+                    f'[RJOB] RJob 状态查询超时: no parsable status for '
+                    f'{task_name} after {elapsed:.0f}s '
+                    f'(timeout={status_query_timeout}s). '
+                    f'first query: returncode={first_rc}, '
+                    f'output={first_output} | last query: '
+                    f'returncode={last_rc}, output={last_output}')
+                logger.error(message)
+                if log_path:
+                    with open(log_path, 'a', encoding='utf-8') as f:
+                        f.write(f'\n{message}\n')
+                return 'QUERY_TIMEOUT'
+            logger.warning(f'[RJOB] No parsable status for {task_name} '
+                           f'(returncode={get_result.returncode}), retrying '
+                           f'in {status_query_interval}s')
+            time.sleep(status_query_interval)
 
     def _launch(self, cfg: ConfigDict, random_sleep: Optional[bool] = None):
         """Launch a single task via rjob bash script."""
