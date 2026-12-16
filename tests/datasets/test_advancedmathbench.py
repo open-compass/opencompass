@@ -58,7 +58,6 @@ def test_loader_reads_both_row_schemas(tmp_path):
     assert len(dataset) == 2
     assert dataset[0]['human_solution'] == 'REFERENCE UGD'
     assert dataset[0]['domain'] == 'ugd'
-    # ``qe`` rows have no ``solution`` key; the reference passes 'None'
     assert dataset[1]['human_solution'] == 'None'
     assert dataset[1]['domain'] == 'qe'
 
@@ -126,7 +125,6 @@ def test_group_scores_follow_reference():
     assert scores['avg.'] == pytest.approx(0.75)
     assert scores['pessimistic'] == pytest.approx(0.5)
     assert scores['pessimistic (threshold: 1/16)'] == pytest.approx(0.5)
-    # empty rollouts are skipped, an all-empty problem scores zero
     assert group_scores([[], [-1, -1]])['avg.'] == 1.0
     assert group_scores([[], []]) == {key: 0.0 for key in scores}
 
@@ -200,16 +198,15 @@ def test_evaluator_aggregates_rollouts_like_reference(tmp_path):
     assert len(seen[0]) == 4 * 2
     assert seen[0][0][0]['content'] == (
         'P:P0\nR:R0\nS:<step0>\n\np0\n\n</step0>')
-    # problem 0 is fully correct; problem 1 has one wrong vote
-    assert result['avg.'] == pytest.approx(0.875)
-    assert result['pessimistic'] == pytest.approx(0.75)
-    assert result['pessimistic (threshold: 1/16)'] == pytest.approx(0.75)
-    assert result['ugd/avg.'] == pytest.approx(1.0)
-    assert result['qe/avg.'] == pytest.approx(0.75)
+    assert result['avg.'] == pytest.approx(87.5)
+    assert result['pessimistic'] == pytest.approx(75.0)
+    assert result['pessimistic (threshold: 1/16)'] == pytest.approx(75.0)
+    assert result['ugd/avg.'] == pytest.approx(100.0)
+    assert result['qe/avg.'] == pytest.approx(75.0)
     assert result['num_problems'] == 2
     assert result['num_rollouts'] == 4
-    assert result['details'][0]['avg.'] == pytest.approx(1.0)
-    assert result['details'][1]['avg.'] == pytest.approx(0.75)
+    assert result['details'][0]['avg.'] == pytest.approx(100.0)
+    assert result['details'][1]['avg.'] == pytest.approx(75.0)
 
 
 def test_evaluator_skips_unparsable_policy_output(tmp_path):
@@ -231,10 +228,8 @@ def test_evaluator_skips_unparsable_policy_output(tmp_path):
                                     original_dataset=test_set,
                                     predictions=predictions,
                                     test_set=test_set)
-    # only three eligible rollouts, 2 judge replies each; the empty rollout of
-    # problem 1 is skipped, so the remaining answers are all fully correct
     assert result['invalid_policy_samples'] == 1
-    assert result['avg.'] == pytest.approx(1.0)
+    assert result['avg.'] == pytest.approx(100.0)
 
 
 def test_evaluator_rejects_wrong_repetition_layout(tmp_path):
