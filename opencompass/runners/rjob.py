@@ -36,7 +36,7 @@ RJob_STATUS_KEYWORDS = (
     ('cancelled', 'CANCELLED'),
 )
 
-DEFAULT_STATUS_QUERY_TIMEOUT = 600
+DEFAULT_STATUS_QUERY_TIMEOUT = 60
 DEFAULT_STATUS_QUERY_INTERVAL = 10
 
 _SECRET_PATTERN = re.compile(
@@ -86,8 +86,7 @@ class RJOBRunner(BaseRunner):
         self.phase = phase
 
         self.status_query_timeout = int(
-            rjob_cfg.get('status_query_timeout',
-                         DEFAULT_STATUS_QUERY_TIMEOUT))
+            rjob_cfg.get('status_query_timeout', DEFAULT_STATUS_QUERY_TIMEOUT))
         self.status_query_interval = int(
             rjob_cfg.get('status_query_interval',
                          DEFAULT_STATUS_QUERY_INTERVAL))
@@ -131,8 +130,7 @@ class RJOBRunner(BaseRunner):
         text = _SECRET_PATTERN.sub(r'\1\2<redacted>', text)
         text = re.sub(r'\n{3,}', '\n\n', text).strip()
         if len(text) > limit:
-            text = (text[:limit] +
-                    f'...<truncated {len(text) - limit} chars>')
+            text = (text[:limit] + f'...<truncated {len(text) - limit} chars>')
         return text
 
     def _run_task(self,
@@ -188,8 +186,7 @@ class RJOBRunner(BaseRunner):
                 continue
 
             query_output = get_result.stderr or output
-            miss = (get_result.returncode,
-                    self._sanitize_output(query_output))
+            miss = (get_result.returncode, self._sanitize_output(query_output))
             now = time.monotonic()
             if first_miss is None:
                 first_miss = miss
@@ -200,13 +197,12 @@ class RJOBRunner(BaseRunner):
             if elapsed >= status_query_timeout:
                 first_rc, first_output = first_miss
                 last_rc, last_output = last_miss
-                message = (
-                    f'[RJOB] RJob 状态查询超时: no parsable status for '
-                    f'{task_name} after {elapsed:.0f}s '
-                    f'(timeout={status_query_timeout}s). '
-                    f'first query: returncode={first_rc}, '
-                    f'output={first_output} | last query: '
-                    f'returncode={last_rc}, output={last_output}')
+                message = (f'[RJOB] RJob 状态查询超时: no parsable status for '
+                           f'{task_name} after {elapsed:.0f}s '
+                           f'(timeout={status_query_timeout}s). '
+                           f'first query: returncode={first_rc}, '
+                           f'output={first_output} | last query: '
+                           f'returncode={last_rc}, output={last_output}')
                 logger.error(message)
                 if log_path:
                     with open(log_path, 'a', encoding='utf-8') as f:

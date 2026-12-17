@@ -127,9 +127,11 @@ class TestRunTaskStatusQuery(unittest.TestCase):
     def test_timeout_report_keeps_first_miss_details_and_redacts_secret(self):
         status, _ = self._run(side_effect=[
             _result(stdout='', stderr='', returncode=0),
-        ] + [_result(stdout='',
-                     stderr='auth failed token=abcd1234secret',
-                     returncode=2)] * 20)
+        ] + [
+            _result(stdout='',
+                    stderr='auth failed token=abcd1234secret',
+                    returncode=2)
+        ] * 20)
         self.assertEqual(status, 'QUERY_TIMEOUT')
         log_content = self._log_content()
         self.assertIn('RJob 状态查询超时', log_content)
