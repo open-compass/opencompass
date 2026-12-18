@@ -191,6 +191,7 @@ from .reasonbench import ReasonBenchDataset  # noqa: F401, F403
 from .reasonzoo import *  # noqa: F401, F403
 from .rebuttalbench import *  # noqa: F401, F403
 from .record import *  # noqa: F401, F403
+from .revops_metrics import RevOpsMetricsDataset  # noqa: F401
 from .revops_metrics import RevOpsMetricsEvaluator  # noqa: F401
 from .rpcbench import *  # noqa: F401, F403
 from .ruler import *  # noqa: F401, F403

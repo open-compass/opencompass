@@ -54,11 +54,13 @@ The evaluator reads only the `Final answer:` line. The number may have thousands
 - has anything but one number on that line, has two such lines that disagree, or has another number after it (labels such as A05 or Q3 are fine);
 - gives a percentage as a fraction, such as 0.867 for 86.7, or an amount as 1.2M.
 
+Each stored wrong answer lies more than twice the tolerance from the right answer, so no reply can match both. The loader checks this for every item and stops with an error naming the item if one is too close.
+
 | Result | Meaning |
 | --- | --- |
 | `accuracy` | Share of right answers |
 | `accuracy/<metric>`, `accuracy/<difficulty>` | The same for one group: 21 items per metric, 49 per difficulty |
-| `trap_rate` | Share of replies that equal a stored wrong answer, which comes from ignoring one stated rule |
+| `trap_rate` | Share of replies that are wrong and equal a stored wrong answer, which comes from ignoring one stated rule. A right reply never counts here |
 | `no_answer_rate` | Share of replies without a readable final answer |
 
 With 21 items per metric, one item moves a metric score by 4.8 points, so small differences between models mean little.

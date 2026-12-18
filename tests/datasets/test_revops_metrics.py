@@ -12,8 +12,9 @@ import unittest
 from datasets import Dataset
 from mmengine.config import Config
 
-from opencompass.datasets import CustomDataset, RevOpsMetricsEvaluator
-from opencompass.datasets.revops_metrics import extract_final_answer
+from opencompass.datasets import RevOpsMetricsDataset, RevOpsMetricsEvaluator
+from opencompass.datasets.revops_metrics import (check_item,
+                                                 extract_final_answer)
 from opencompass.registry import ICL_PROMPT_TEMPLATES
 from opencompass.utils.datasets_info import DATASETS_MAPPING
 
@@ -39,6 +40,14 @@ ITEMS = [
          question='Ending ARR?', answer='1234500',
          traps=[dict(rule_ignored='leave_out_churn', answer='1290000')]),
 ]
+
+
+
+def close_item(unit, answer, trap):
+    """An item whose wrong value lies near the answer."""
+    return dict(id=f'close-{unit}', metric='nrr', difficulty='easy',
+                unit=unit, question='?', answer=answer,
+                traps=[dict(rule_ignored='close_rule', answer=trap)])
 
 
 def final(answer):
@@ -149,6 +158,20 @@ class TestRevOpsMetricsEvaluator(unittest.TestCase):
                     self.assertEqual(result['details'][0]['rule_ignored'],
                                      trap['rule_ignored'])
 
+    def test_right_answer_is_never_a_trap(self):
+        # The bands 86.65-86.75 and 86.75-86.85 meet at 86.75.
+        item = close_item('percent', '86.7', '86.8')
+        for answer, accuracy, trap_rate, rule in (
+            ('86.75', 100, 0, None),
+            ('86.8', 0, 100, 'close_rule'),
+            ('86.9', 0, 0, None),
+        ):
+            with self.subTest(answer=answer):
+                result = self.score([final(answer)], [item])
+                self.assertEqual(result['accuracy'], accuracy)
+                self.assertEqual(result['trap_rate'], trap_rate)
+                self.assertEqual(result['details'][0]['rule_ignored'], rule)
+
     def test_tolerance_is_half_the_last_digit(self):
         percent, ratio, money = ITEMS
         for item, good, bad in (
@@ -183,22 +206,55 @@ class TestRevOpsMetricsEvaluator(unittest.TestCase):
         self.assertIn('error', RevOpsMetricsEvaluator().score([], [], []))
 
 
+class TestCheckItem(unittest.TestCase):
+
+    def test_wrong_value_must_be_more_than_two_tolerances_away(self):
+        for unit, answer, too_close, far_enough in (
+            ('percent', '86.7', ('86.8', '86.6', '86.7'), ('86.9', '86.5')),
+            ('ratio', '0.94', ('0.95', '0.93'), ('0.96', '0.92')),
+            ('money', '1000', ('1001', '999'), ('1002', '998')),
+        ):
+            for trap in too_close:
+                with self.subTest(unit=unit, too_close=trap):
+                    with self.assertRaisesRegex(ValueError,
+                                                f'close-{unit}'):
+                        check_item(close_item(unit, answer, trap))
+            for trap in far_enough:
+                with self.subTest(unit=unit, far_enough=trap):
+                    check_item(close_item(unit, answer, trap))
+
+    def test_items_of_this_file_pass(self):
+        for item in ITEMS:
+            check_item(item)
+
+
 class TestRevOpsMetricsConfig(unittest.TestCase):
 
     def setUp(self):
         self.cfg = Config.fromfile(CONFIG)['revops_metrics_datasets'][0]
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        path = os.path.join(folder.name, self.cfg['file_name'])
-        with open(path, 'w', encoding='utf-8') as f:
-            f.writelines(json.dumps(item) + '\n' for item in ITEMS)
         self.folder = folder.name
+        self.write(ITEMS)
+
+    def write(self, items):
+        path = os.path.join(self.folder, self.cfg['file_name'])
+        with open(path, 'w', encoding='utf-8') as f:
+            f.writelines(json.dumps(item) + '\n' for item in items)
 
     def load(self, n=1):
-        return CustomDataset(reader_cfg=self.cfg['reader_cfg'],
-                             path=self.folder,
-                             file_name=self.cfg['file_name'],
-                             abbr=self.cfg['abbr'], k=1, n=n)
+        return self.cfg['type'](reader_cfg=self.cfg['reader_cfg'],
+                                path=self.folder,
+                                file_name=self.cfg['file_name'],
+                                abbr=self.cfg['abbr'], k=1, n=n)
+
+    def test_loader_checks_each_item(self):
+        self.assertIs(self.cfg['type'], RevOpsMetricsDataset)
+        self.write(ITEMS + [close_item('percent', '86.7', '86.8')])
+        with self.assertRaisesRegex(ValueError, 'close-percent'):
+            self.load()
+        self.write(ITEMS + [close_item('percent', '86.7', '86.9')])
+        self.assertEqual(len(self.load().test), len(ITEMS) + 1)
 
     def test_path_is_registered(self):
         self.assertIn(self.cfg['path'], DATASETS_MAPPING)

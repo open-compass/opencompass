@@ -4,8 +4,10 @@ import re
 from decimal import Decimal
 
 from opencompass.openicl.icl_evaluator import BaseEvaluator
-from opencompass.registry import ICL_EVALUATORS
+from opencompass.registry import ICL_EVALUATORS, LOAD_DATASET
 from opencompass.utils.text_postprocessors import extract_non_reasoning_content
+
+from .custom import CustomDataset
 
 # Half of the last digit that the question asks for, so any correctly rounded
 # or more precise answer is accepted and the next rounding step is not.
@@ -75,13 +77,44 @@ def _matches(value, target, unit):
                                      Decimal(target)) <= TOLERANCE[unit]
 
 
+def check_item(item):
+    """Raise ValueError if a reply could match the answer and a wrong value.
+
+    Every reply within the tolerance of the answer is right, so a stored wrong
+    value must lie more than two tolerances away from the answer, or a reply
+    halfway between the two would be read as both.
+    """
+    unit = item['unit']
+    answer = Decimal(item['answer'])
+    for trap in item['traps']:
+        if abs(Decimal(trap['answer']) - answer) <= 2 * TOLERANCE[unit]:
+            raise ValueError(
+                f"Item {item['id']}: the wrong value {trap['answer']} "
+                f"({trap['rule_ignored']}) is too close to the answer "
+                f"{item['answer']}; a {unit} must differ by more than "
+                f'{2 * TOLERANCE[unit]}.')
+
+
+@LOAD_DATASET.register_module()
+class RevOpsMetricsDataset(CustomDataset):
+    """Load the items as CustomDataset does and check each with check_item."""
+
+    @staticmethod
+    def load(path, file_name=None, local_mode=False):
+        dataset = CustomDataset.load(path, file_name, local_mode)
+        for item in dataset:
+            check_item(item)
+        return dataset
+
+
 @ICL_EVALUATORS.register_module()
 class RevOpsMetricsEvaluator(BaseEvaluator):
     """Score the number on the final answer line against the right value.
 
     Besides accuracy, overall and by metric and difficulty, it reports
-    ``trap_rate``: the share of replies that equal one of the wrong values
-    stored with the item, each of which comes from ignoring one stated rule.
+    ``trap_rate``: the share of replies that are wrong and equal one of the
+    wrong values stored with the item, each of which comes from ignoring one
+    stated rule. A reply that is right never counts as a trap.
     """
 
     def score(self, predictions, references, test_set):
@@ -92,7 +125,7 @@ class RevOpsMetricsEvaluator(BaseEvaluator):
             unit = item['unit']
             value = extract_final_answer(pred, unit)
             correct = _matches(value, answer, unit)
-            ignored = [
+            ignored = [] if correct else [
                 trap['rule_ignored'] for trap in item['traps']
                 if _matches(value, trap['answer'], unit)
             ]

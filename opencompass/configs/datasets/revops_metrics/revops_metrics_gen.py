@@ -1,4 +1,4 @@
-from opencompass.datasets import CustomDataset, RevOpsMetricsEvaluator
+from opencompass.datasets import RevOpsMetricsDataset, RevOpsMetricsEvaluator
 from opencompass.openicl.icl_inferencer import GenInferencer
 from opencompass.openicl.icl_raw_prompt_template import RawPromptTemplate
 from opencompass.openicl.icl_retriever import ZeroRetriever
@@ -33,7 +33,7 @@ revops_metrics_eval_cfg = dict(evaluator=dict(type=RevOpsMetricsEvaluator))
 revops_metrics_datasets = [
     dict(
         abbr='revops_metrics',
-        type=CustomDataset,
+        type=RevOpsMetricsDataset,
         path='opencompass/revops_metrics',
         file_name='revops_metrics_v1.jsonl',
         reader_cfg=revops_metrics_reader_cfg,
