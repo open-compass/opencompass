@@ -95,6 +95,23 @@ class TestTextPostprocessors(unittest.TestCase):
         self.assertEqual(
             tp.extract_non_reasoning_content(text, '[THINK]', '[/THINK]'), '')
 
+    def test_extract_non_reasoning_content_close_only_and_unclosed(self):
+        # A close-only preamble and an unfinished start token in the same
+        # response: neither the initial reasoning nor the unfinished suffix
+        # may reach the answer extractor.
+        text = ('scratch reasoning 18</think>\nThe answer is 4.'
+                '<think> unfinished 18')
+        self.assertEqual(tp.extract_non_reasoning_content(text),
+                         'The answer is 4.')
+        text = ('a</think>b</think>The answer is 4.'
+                '<think>c</think> Done<think>d')
+        self.assertEqual(tp.extract_non_reasoning_content(text),
+                         'The answer is 4. Done')
+        text = '18[/THINK]The answer is 4.[THINK]9'
+        self.assertEqual(
+            tp.extract_non_reasoning_content(text, '[THINK]', '[/THINK]'),
+            'The answer is 4.')
+
     def test_extract_non_reasoning_content_regex_special_tokens(self):
         text = '[THINK]2 + 2 = 4[/THINK]The answer is 4.'
         self.assertEqual(

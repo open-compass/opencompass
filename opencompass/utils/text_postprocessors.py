@@ -254,6 +254,8 @@ def extract_non_reasoning_content(
     """Extract content after the last reasoning tag from text.
 
     When only end token is present, returns content after the end token.
+    An end token before the first start token is treated the same way: the
+    text before it is dropped.
     When both tokens are present, removes all content between start and end tokens.
     A start token without a matching end token (truncated reasoning) removes
     everything after it.
@@ -285,6 +287,14 @@ def extract_non_reasoning_content(
     # If text contains only end token, split by end token and take the last part
     if think_start_token not in text and think_end_token in text:
         return text.split(think_end_token)[-1].strip()
+
+    # An end token before the first start token closes reasoning whose start
+    # token was not in the output (e.g. it was part of the prompt). Drop that
+    # preamble the same way as above, then handle the tags that follow.
+    first_start = text.find(think_start_token)
+    if first_start != -1 and think_end_token in text[:first_start]:
+        preamble = text[:first_start].split(think_end_token)[-1]
+        text = preamble + text[first_start:]
 
     # Original behavior for complete tag pairs
     reasoning_regex = re.compile(
