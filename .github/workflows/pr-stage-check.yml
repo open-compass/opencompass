@@ -147,7 +147,7 @@ jobs:
       - name: Prepare dataset
         run: |
           Invoke-WebRequest -Uri https://github.com/open-compass/opencompass/releases/download/0.2.2.rc1/OpenCompassData-core-20240207.zip -OutFile OpenCompassData-core-20240207.zip
-          unzip OpenCompassData-core-20240207.zip
+          Expand-Archive -Path OpenCompassData-core-20240207.zip -DestinationPath . -Force
       - name: Dry run test
         run: |
           python run.py --models hf_opt_125m --datasets siqa_gen winograd_ppl --dry-run
