@@ -174,6 +174,9 @@ class HuggingFacewithChatTemplate(BaseModel):
     """Model wrapper for HuggingFace models designed for chat.
 
     Args:
+        fastchat_template (str, optional): Explicit FastChat template name.
+            Used for both prompt length checks and generation. When unset,
+            use the tokenizer's chat template.
         mode (str, optional): The method of input truncation when input length
             exceeds max_seq_len. 'mid' represents the part of input to
             truncate. Defaults to 'none'.
@@ -518,10 +521,38 @@ class HuggingFacewithChatTemplate(BaseModel):
 
         return decodeds
 
-    def get_token_len(self, prompt: str) -> int:
-        m = _convert_chat_messages([prompt])[0]
-        t = self.tokenizer.apply_chat_template(m, add_generation_prompt=True, return_dict=True)
-        return len(t['input_ids'])
+    def _get_native_chat_token_len(self, prompt: PromptType) -> int:
+        messages = _convert_chat_messages([prompt])[0]
+        tokens = self.tokenizer.apply_chat_template(messages, add_generation_prompt=True, return_dict=True)
+        return len(tokens['input_ids'])
+
+    def get_token_len(self, prompt: PromptType) -> int:
+        if self.fastchat_template:
+            messages = _convert_chat_messages([prompt])
+            text = _format_with_fast_chat_template(messages, self.fastchat_template)[0]
+            # Match generation's special tokens, but count before truncation.
+            return len(self.tokenizer.encode(text, add_special_tokens=True))
+        return self._get_native_chat_token_len(prompt)
+
+    def get_token_len_from_template(
+            self,
+            templates: Union[PromptType, List[PromptType]],
+            mode: str = 'ppl') -> Union[List[int], int]:
+        if not getattr(self, 'fastchat_template', None):
+            return super().get_token_len_from_template(templates, mode=mode)
+
+        prompts = self.parse_template(templates, mode=mode)
+        assert isinstance(prompts, (list, str)), 'tokens must be list or str'
+        is_batched = isinstance(prompts, list) and not isinstance(prompts, PromptList)
+        if not is_batched:
+            prompts = [prompts]
+        if mode == 'gen':
+            # Preserve the roles used by the configured FastChat template.
+            lengths = [self.get_token_len(prompt) for prompt in prompts]
+        else:
+            # Keep legacy PPL mask lengths independent of generation formatting.
+            lengths = [self._get_native_chat_token_len(str(prompt)) for prompt in prompts]
+        return lengths if is_batched else lengths[0]
 
 def  _convert_base_messages(inputs):
     outputs = []
