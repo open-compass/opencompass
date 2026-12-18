@@ -89,7 +89,7 @@ class PromptTemplate:
         tp = self._encode_template(tp, ice=True)
         # Remove sep token
         if self.sep_token is not None:
-            tp.replace(self.sep_token, '')
+            tp = tp.replace(self.sep_token, '')
         # Remove ice_token
         if self.ice_token is not None:
             tp = tp.replace(self.ice_token, '')

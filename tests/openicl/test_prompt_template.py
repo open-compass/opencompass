@@ -42,6 +42,23 @@ class TestPromptTemplate(unittest.TestCase):
                          ('Translate the following English text to French: '
                           'Hello, how are you?.'))
 
+        # Test sep_token removal in both string and PromptList templates
+        pt_sep = PromptTemplate('</E>Q: {input}</SEP>A: {answer}',
+                                ice_token='</E>',
+                                sep_token='</SEP>')
+        self.assertEqual(pt_sep.generate_ice_item(self.entry, None),
+                         'Q: Hello, how are you?A: Good.')
+
+        sep_meta = dict(round=[
+            dict(role='HUMAN', prompt='{input}</SEP>'),
+            dict(role='BOT', prompt='{answer}'),
+        ])
+        pt_sep_meta = PromptTemplate(sep_meta,
+                                     ice_token='</E>',
+                                     sep_token='</SEP>')
+        ice_sep_meta = pt_sep_meta.generate_ice_item(self.entry, None)
+        self.assertNotIn('</SEP>', str(ice_sep_meta))
+
         # test meta prompt style
         pt = PromptTemplate(self.qa_template, ice_token='</E>')
         label = None
