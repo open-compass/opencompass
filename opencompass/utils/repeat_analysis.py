@@ -334,7 +334,8 @@ def _collect_predictions_by_benchmark(
     """Read all prediction files, grouped by benchmark.
 
     If the main prediction file is absent, only numbered shards of the
-    same benchmark are used.
+    same benchmark are used. An exact prediction path for another configured
+    benchmark is never treated as a shard.
 
     Each record has: model, benchmark, sample_id, prediction_path, text,
     and optionally res_length.
@@ -348,10 +349,13 @@ def _collect_predictions_by_benchmark(
 
     for model in config['models']:
         model_abbr = model_abbr_from_cfg(model)
-        for dataset in config['datasets']:
-            benchmark = dataset_abbr_from_cfg(dataset)
-            path = Path(
-                get_infer_output_path(model, dataset, str(prediction_root)))
+        dataset_paths = [
+            (dataset_abbr_from_cfg(dataset),
+             Path(get_infer_output_path(model, dataset, str(prediction_root))))
+            for dataset in config['datasets']
+        ]
+        main_paths = {path for _, path in dataset_paths}
+        for benchmark, path in dataset_paths:
             # Support sharded prediction files: abbr_0.json, abbr_1.json, ...
             if path.exists():
                 paths = [path]
@@ -359,7 +363,8 @@ def _collect_predictions_by_benchmark(
                 prefix = f'{path.stem}_'
                 candidates = path.parent.glob(f'{escape(prefix)}*.json')
                 paths = sorted(shard for shard in candidates
-                               if shard.stem[len(prefix):].isdecimal())
+                               if shard not in main_paths
+                               and shard.stem[len(prefix):].isdecimal())
             if not paths:
                 missing_files.append({
                     'model': model_abbr,
