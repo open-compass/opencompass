@@ -158,7 +158,7 @@ class Gemini(BaseAPIModel):
             'generationConfig': {
                 'candidate_count': 1,
                 'temperature': self.temperature,
-                'maxOutputTokens': 2048,
+                'maxOutputTokens': max_out_len,
                 'topP': self.top_p,
                 'topK': self.top_k,
             },
