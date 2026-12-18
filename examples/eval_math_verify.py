@@ -1,9 +1,13 @@
+# Requires LMDeploy for inference and math-verify for scoring. From the repo:
+# pip install -e '.[lmdeploy]' 'math-verify==0.9.0'
+
 from mmengine.config import read_base
 from opencompass.models import TurboMindModelwithChatTemplate
 from opencompass.utils.text_postprocessors import extract_non_reasoning_content
 
 with read_base():
-    from opencompass.configs.datasets.math.math_500_gen import math_datasets
+    from opencompass.configs.datasets.math.math_prm800k_500_gen import \
+        math_datasets
 
 models = [
     dict(
