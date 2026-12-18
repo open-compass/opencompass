@@ -55,3 +55,17 @@ def test_cascade_uses_postprocessed_judge_verdict(tmp_path):
         })
         is False
     )
+    assert (
+        evaluator._get_llm_correctness({
+            'prediction': 'INCORRECT',
+            'correct': 'false',
+        })
+        is False
+    )
+    assert (
+        evaluator._get_llm_correctness({
+            'prediction': 'CORRECT',
+            'correct': 'false',
+        })
+        is True
+    )

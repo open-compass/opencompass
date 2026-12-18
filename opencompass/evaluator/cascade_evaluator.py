@@ -113,7 +113,7 @@ class CascadeEvaluator(BaseEvaluator):
         Returns:
             bool: Whether the answer is correct according to the LLM judge.
         """
-        if llm_detail.get('correct') is not None:
+        if isinstance(llm_detail.get('correct'), bool):
             return llm_detail['correct']
         if 'prediction' in llm_detail:
             response = llm_detail['prediction'].strip().upper()
