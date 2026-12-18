@@ -171,8 +171,9 @@ class MATHDataset(BaseDataset):
 
 
 def _split_sentences(text: str):
-    """Split ``text`` on periods, keeping decimal points such as ``3.5``."""
-    return re.split(r'(?<!\d)\.|\.(?!\d)', text)
+    """Split ``text`` on periods, keeping decimal points such as ``3.5``,
+    ``.5`` and ``-.5``: a period followed by a digit never ends a sentence."""
+    return re.split(r'\.(?!\d)', text)
 
 
 @TEXT_POSTPROCESSORS.register_module('math_postprocess')

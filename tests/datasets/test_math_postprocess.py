@@ -23,6 +23,18 @@ class TestMathPostprocessDecimals(unittest.TestCase):
             for fn in (math_postprocess, math_postprocess_v2):
                 self.assertEqual(fn(text), expected, msg=(fn.__name__, text))
 
+    def test_keeps_leading_dot_decimal(self):
+        cases = {
+            'Final Answer: The final answer is $.5$. I hope it is correct.':
+            '.5',
+            'Final Answer: The final answer is $-.5$. I hope it is correct.':
+            '-.5',
+            'So x=2. The final answer is $.25$. Done.': '.25',
+        }
+        for text, expected in cases.items():
+            for fn in (math_postprocess, math_postprocess_v2):
+                self.assertEqual(fn(text), expected, msg=(fn.__name__, text))
+
     def test_keeps_decimal_in_fallback(self):
         self.assertEqual(math_postprocess('3.5'), '3.5')
         self.assertEqual(math_postprocess_v2('3.5. Because of this'), '3.5')
