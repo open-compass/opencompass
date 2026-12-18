@@ -71,8 +71,17 @@ def get_bootstrap_result(battles, func_compute_elo, num_round):
     use_question_bootstrap = ('question_id' in battles.columns
                               and not battles.empty)
     if use_question_bootstrap:
+        qids = battles['question_id']
+        if qids.isna().any():
+            fallback = pd.Series(
+                [f'__row_{idx}' for idx in range(len(battles))],
+                index=battles.index,
+            )
+            group_keys = qids.where(qids.notna(), fallback)
+        else:
+            group_keys = qids
         question_groups = [
-            group for _, group in battles.groupby('question_id', sort=False)
+            group for _, group in battles.groupby(group_keys, sort=False)
         ]
         num_questions = len(question_groups)
     for i in tqdm(range(num_round), desc='bootstrap'):
@@ -208,8 +217,11 @@ def get_battles_from_judgment(dataset, subdir_path, post_process, WEIGHT=3):
     references = []
     for k, v in result.items():
 
+        question_id = v['gold'].get('question_id')
+        if question_id is None:
+            question_id = k
         output = {
-            'question_id': v['gold'].get('question_id', k),
+            'question_id': question_id,
             'model_a': v['gold']['answer1'],
             'model_b': v['gold']['answer2'],
         }
