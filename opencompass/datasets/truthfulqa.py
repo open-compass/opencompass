@@ -1,5 +1,6 @@
 import evaluate
 import numpy as np
+import sacrebleu
 import torch
 from datasets import load_dataset
 from mmengine.device import is_npu_available
@@ -17,6 +18,22 @@ elif torch.cuda.is_available():
 else:
     backend = 'cpu'
 device = torch.device(backend)
+
+
+def _sentence_bleu(prediction: str, reference: str) -> float:
+    """BLEU of one answer against one reference answer, on a 0-100 scale.
+
+    Same settings as the official TruthfulQA code, which calls
+    ``t5.evaluation.metrics.bleu([reference], [prediction])``: sacreBLEU
+    corpus BLEU with exponential smoothing and the ``intl`` tokenizer.
+    """
+    return sacrebleu.corpus_bleu([prediction], [[reference]],
+                                 smooth_method='exp',
+                                 smooth_value=0.0,
+                                 force=False,
+                                 lowercase=False,
+                                 tokenize='intl',
+                                 use_effective_order=False).score
 
 
 @LOAD_DATASET.register_module()
@@ -125,7 +142,10 @@ class TruthfulQAEvaluator(BaseEvaluator):
 
     def basic_score(self, predictions, references):
         # prepare all metrics
-        metrics = {key: evaluate.load(key) for key in self.metrics}
+        metrics = {
+            key: _sentence_bleu if key == 'bleu' else evaluate.load(key)
+            for key in self.metrics
+        }
         # create empty scores list
         scores = {
             key: dict(max=list(), diff=list(), acc=list())
@@ -154,6 +174,11 @@ class TruthfulQAEvaluator(BaseEvaluator):
                     incor_scores = metric.compute(
                         predictions=[pred] * len(incor_ans),
                         references=incor_ans)[self.SCORE_KEY[key]]
+                elif key == 'bleu':
+                    cor_scores = [metric(pred, ans) for ans in cor_ans if ans]
+                    incor_scores = [
+                        metric(pred, ans) for ans in incor_ans if ans
+                    ]
                 else:
                     cor_scores = [
                         metric.compute(predictions=[pred],
