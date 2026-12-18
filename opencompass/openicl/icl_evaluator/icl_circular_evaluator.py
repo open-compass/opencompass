@@ -88,7 +88,12 @@ class CircularEvaluator(BaseEvaluator):
         for k in ['vote_4', 'vote_1']:
             voting_count = 0
             for index in voting[k]:
-                if refs[index] == voting[k][index].most_common(1)[0][0]:
+                top_votes = voting[k][index].most_common(2)
+                if not top_votes:
+                    continue
+                is_unique_winner = (len(top_votes) == 1
+                                    or top_votes[0][1] > top_votes[1][1])
+                if is_unique_winner and refs[index] == top_votes[0][0]:
                     voting_count += 1
             self._metrics[k] = voting_count / len(voting[k]) * 100
 
