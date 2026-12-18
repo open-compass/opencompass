@@ -201,6 +201,9 @@ class MiniMaxChatCompletionV2(BaseAPIModel):
             template if needed, in case the requirement of injecting or
             wrapping of any meta instructions.
         retry (int): Number of retires if the API call fails. Defaults to 2.
+        reasoning_effort (str, optional): Reasoning effort for
+            MiniMax-M3.1-Flash. Accepts low, medium, high, xhigh, or max.
+            Omit to use the API default.
     """
 
     def __init__(
@@ -212,6 +215,7 @@ class MiniMaxChatCompletionV2(BaseAPIModel):
         max_seq_len: int = 1000000,
         meta_template: Optional[Dict] = None,
         retry: int = 2,
+        reasoning_effort: Optional[str] = None,
     ):
         super().__init__(path=path,
                          max_seq_len=max_seq_len,
@@ -226,6 +230,7 @@ class MiniMaxChatCompletionV2(BaseAPIModel):
         }
         self.url = url
         self.model = path
+        self.reasoning_effort = reasoning_effort
 
     def generate(
         self,
@@ -293,6 +298,8 @@ class MiniMaxChatCompletionV2(BaseAPIModel):
             'messages': messages,
             'max_tokens': max_out_len
         }
+        if self.reasoning_effort is not None:
+            data['reasoning_effort'] = self.reasoning_effort
 
         max_num_retries = 0
         while max_num_retries < self.retry:
