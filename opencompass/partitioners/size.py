@@ -163,10 +163,10 @@ class SizePartitioner(BasePartitioner):
 
     def get_factor(self, dataset: ConfigDict) -> int:
         infer_cfg = dataset.infer_cfg
-        template = (infer_cfg.prompt_template.template if 'prompt_template'
-                    in infer_cfg else infer_cfg.ice_template.template)
-        # If it's the Gen template, the dataset size will be multiplied by the
-        # self.gen_task_coef
+        template_cfg = (infer_cfg.prompt_template if 'prompt_template'
+                        in infer_cfg else infer_cfg.ice_template)
+        template = template_cfg.get('template')
+        # RawPromptTemplate uses messages and takes the generation factor.
         factor = self.gen_task_coef
         # If it's the PPL template, the dataset size will be multiplied by the
         # number of labels
