@@ -67,3 +67,18 @@ python3 run.py --models hf_internlm2_chat_7b --datasets humaneval_gen_8e312c --d
 |  mistral-7b-instruct-v0.1-hf  |    32.32 |
 |  mistral-7b-instruct-v0.2-hf  |    29.27 |
 | mixtral-8x7b-instruct-v0.1-hf |    34.15 |
+
+## Function-body completions
+
+For a custom evaluation configuration where the model generates only the
+continuation of the supplied Python function, preserve the leading indentation:
+
+```python
+from opencompass.datasets import humaneval_postprocess_v2
+
+pred_postprocessor = dict(type=humaneval_postprocess_v2, preserve_indent=True)
+```
+
+Set this dictionary in the dataset's `eval_cfg`. The default behavior is
+unchanged for existing configurations. This option does not add indentation
+or repair invalid Python code.
