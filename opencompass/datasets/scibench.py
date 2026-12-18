@@ -48,7 +48,8 @@ def scibench_postprocess(text: str) -> str:
         return extracted_content
 
     output = re.sub(r'(\d),(\d)', r'\1\2', ans)
-    numbers = re.findall(r'-?\d*\.?\d+|\d+', output)
+    # Keep exponent notation such as 1.2e-3 as one number.
+    numbers = re.findall(r'-?\d*\.?\d+(?:[eE][-+]?\d+)?', output)
     if numbers:
         return numbers[-1]
 
