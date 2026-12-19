@@ -14,9 +14,12 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
     def test_reads_the_verdict_from_the_last_paragraph(self):
         self.assertEqual(strategyqa_pred_postprocess(MULTI_PARAGRAPH), 'yes')
 
-    def test_does_not_match_no_inside_a_word(self):
+    def test_does_not_match_a_verdict_inside_a_word(self):
+        # A word-boundary lookbehind keeps the "no" in "not" and the "yes" in
+        # "eyes" from being read as verdicts.
         self.assertEqual(strategyqa_pred_postprocess('Hamsters are not prey.'),
                          '')
+        self.assertEqual(strategyqa_pred_postprocess('Everyone has eyes.'), '')
 
     def test_reads_a_single_paragraph_verdict(self):
         self.assertEqual(strategyqa_pred_postprocess('The answer is no.'),
