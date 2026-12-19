@@ -35,9 +35,33 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), 'yes')
 
+    def test_reads_a_verdict_followed_by_a_parenthetical(self):
+        self.assertEqual(
+            strategyqa_pred_postprocess(
+                'The answer is yes (because cats have fur).'), 'yes')
+
+    def test_reads_a_verdict_followed_by_a_bracketed_clause(self):
+        self.assertEqual(
+            strategyqa_pred_postprocess('yes [because cats have fur]'), 'yes')
+
+    def test_reads_a_verdict_wrapped_in_backticks(self):
+        self.assertEqual(strategyqa_pred_postprocess('`yes`'), 'yes')
+
     def test_reads_a_negated_verdict(self):
         self.assertEqual(strategyqa_pred_postprocess('The answer is not yes.'),
                          'no')
+
+    def test_a_later_verdict_overrides_a_negated_one(self):
+        text = 'The answer is not yes. The answer is yes.'
+        self.assertEqual(strategyqa_pred_postprocess(text), 'yes')
+
+    def test_a_later_negated_verdict_overrides_an_earlier_one(self):
+        text = 'The answer is yes. The answer is not yes.'
+        self.assertEqual(strategyqa_pred_postprocess(text), 'no')
+
+    def test_does_not_end_a_phrase_at_a_wrapped_line(self):
+        text = 'There is no\ndoubt. So yes.'
+        self.assertEqual(strategyqa_pred_postprocess(text), 'yes')
 
     def test_reads_the_first_verdict_of_a_slashed_answer(self):
         self.assertEqual(strategyqa_pred_postprocess('yes/no'), 'yes')
