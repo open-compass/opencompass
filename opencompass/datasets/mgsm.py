@@ -54,9 +54,11 @@ def mgsm_postprocess(text: str, lang: str) -> str:
 
 
 def _normalize_answer(answer: str) -> str:
-    """Normalize a number the way openai/simple-evals ``score_mgsm`` does:
-    strip trailing decimal zeros (``18.00`` -> ``18``) and drop thousands
-    separators (``2,125`` -> ``2125``)."""
+    """Map Unicode decimal digits to ASCII before applying the comma and
+    trailing-zero rules from openai/simple-evals ``score_mgsm``."""
+    # The postprocessor's regex already accepts decimal digits such as ১৮.
+    if not answer.isascii():
+        answer = ''.join(str(int(c)) if c.isdecimal() else c for c in answer)
     if '.' in answer:
         answer = answer.rstrip('0').rstrip('.')
     return answer.replace(',', '')
