@@ -22,6 +22,19 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         self.assertEqual(strategyqa_pred_postprocess('The answer is no.'),
                          'no')
 
+    def test_ignores_a_longer_phrase_that_starts_with_no(self):
+        text = ('The answer is yes.\n\n'
+                'The answer is no longer clear.')
+        self.assertEqual(strategyqa_pred_postprocess(text), 'yes')
+
+    def test_does_not_treat_no_longer_as_a_verdict(self):
+        self.assertEqual(
+            strategyqa_pred_postprocess('The answer is no longer clear.'), '')
+
+    def test_a_later_verdict_overrides_an_earlier_one(self):
+        text = 'The answer is yes.\n\nThe answer is no.'
+        self.assertEqual(strategyqa_pred_postprocess(text), 'no')
+
     def test_keeps_the_verdict_when_meta_text_follows(self):
         text = ('The answer is yes.\n\nThe answer is not obvious; '
                 'it could be no.')
