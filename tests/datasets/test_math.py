@@ -27,7 +27,8 @@ EQUIVALENCE_CASES = [
     ('v1', '$100 and 200$', '100,200', False),
     ('v2', '$100 and 200$', '100,200', False),
     ('v1', '100 and 200', '100200', False),
-    # a 3-digit grouping is a thousands separator, as on main
+    # a 3-digit grouping folds inside the expression (a new match over main,
+    # which keeps the comma in `(123, 456)` and returns False)
     ('v1', '12,345', '12345', True),
     ('v2', '12,345', '12345', True),
     ('v1', '123,456', '123456', True),
