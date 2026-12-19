@@ -1,12 +1,16 @@
 import unittest
 
-from opencompass.datasets.math import MATHEvaluator
+from opencompass.datasets.math import MATHEvaluator, math_postprocess
 
 # (version, prediction, gold, expected)
 EQUIVALENCE_CASES = [
     # answers that differ must not be scored as equal
     ('v1', 'x<3', 'x \\le 3', False),
     ('v2', 'x<3', 'x \\le 3', False),
+    ('v1', 'x<=3', '3', False),
+    ('v2', 'x<=3', '3', False),
+    ('v1', 'x>=3', '3', False),
+    ('v1', 'x!=3', '3', False),
     ('v1', '12', '1,2', False),
     ('v2', '23', '2\\cdot 3', False),
     ('v2', '5, 9', '5 \\cdot 9', False),
@@ -17,6 +21,8 @@ EQUIVALENCE_CASES = [
     ('v1', '(123, 456)', '(123456)', False),
     ('v1', '1,234,5678', '12345678', False),
     # same answer written differently must still match
+    ('v1', 'x=3', '3', True),
+    ('v2', 'x=3', '3', True),
     ('v1', 'x \\le 3', 'x<=3', True),
     ('v1', 'x \\leq 3', 'x<=3', True),
     ('v1', 'x \\le 3', 'x \\leq 3', True),
@@ -43,6 +49,14 @@ class TestMATHEvaluatorEquivalence(unittest.TestCase):
             with self.subTest(version=version, pred=pred, gold=gold):
                 self.assertIs(expected,
                               evaluators[version].is_equiv(pred, gold))
+
+    def test_comparison_in_postprocessed_answer_is_not_an_assignment(self):
+        pred = math_postprocess('Final Answer: The final answer is $x\\le3$.')
+        self.assertEqual(pred, 'x<=3')
+        for version in ('v1', 'v2'):
+            with self.subTest(version=version):
+                self.assertFalse(
+                    MATHEvaluator(version=version).is_equiv(pred, '3'))
 
 
 if __name__ == '__main__':

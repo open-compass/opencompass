@@ -350,10 +350,13 @@ class MATHEvaluator(BaseEvaluator):
         if string[0] == '.':
             string = '0' + string
 
-        # to consider: get rid of e.g. "k = " or "q = " at beginning
+        # to consider: get rid of e.g. "k = " or "q = " at beginning.
+        # Only a genuine assignment: in "x<=3" the "=" belongs to the
+        # comparison, so stripping "x<" would turn it into "3".
         if len(string.split('=')) == 2:
-            if len(string.split('=')[0]) <= 2:
-                string = string.split('=')[1]
+            left, right = string.split('=')
+            if len(left) <= 2 and not left.strip().endswith(('<', '>', '!')):
+                string = right
 
         # fix sqrt3 --> sqrt{3}
         string = self._fix_sqrt(string)
@@ -459,10 +462,13 @@ class MATHEvaluator(BaseEvaluator):
         if string[0] == '.':
             string = '0' + string
 
-        # to consider: get rid of e.g. "k = " or "q = " at beginning
+        # to consider: get rid of e.g. "k = " or "q = " at beginning.
+        # Only a genuine assignment: in "x<=3" the "=" belongs to the
+        # comparison, so stripping "x<" would turn it into "3".
         if len(string.split('=')) == 2:
-            if len(string.split('=')[0]) <= 2:
-                string = string.split('=')[1]
+            left, right = string.split('=')
+            if len(left) <= 2 and not left.strip().endswith(('<', '>', '!')):
+                string = right
 
         string = self._fix_sqrt_v2(string)
         string = string.replace(' ', '')
