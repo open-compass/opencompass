@@ -1,8 +1,7 @@
 from opencompass.openicl.icl_prompt_template import PromptTemplate
 from opencompass.openicl.icl_retriever import ZeroRetriever
 from opencompass.openicl.icl_inferencer import GenInferencer
-from opencompass.datasets import LongBenchv2Dataset, LongBenchv2Evaluator
-from opencompass.utils.text_postprocessors import first_option_postprocess
+from opencompass.datasets import LongBenchv2Dataset, LongBenchv2Evaluator, longbenchv2_postprocess
 
 LongBenchv2_reader_cfg = dict(
     input_columns=['context', 'question', 'choice_A', 'choice_B', 'choice_C', 'choice_D', 'difficulty', 'length'],
@@ -28,7 +27,7 @@ LongBenchv2_infer_cfg = dict(
 LongBenchv2_eval_cfg = dict(
     evaluator=dict(type=LongBenchv2Evaluator),  
     pred_role='BOT',
-    pred_postprocessor=dict(type=first_option_postprocess, options='ABCD')  
+    pred_postprocessor=dict(type=longbenchv2_postprocess)
 )
 
 LongBenchv2_datasets = [
