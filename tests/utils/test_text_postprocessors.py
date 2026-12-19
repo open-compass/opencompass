@@ -111,6 +111,11 @@ class TestTextPostprocessors(unittest.TestCase):
             self.assertEqual(processor.split('.')[-1], 'match_answer_pattern')
             processor = tp.match_answer_pattern
         cases = [
+            ('ANSWER: C\nRationale: My initial ANSWER: B was wrong.', 'C'),
+            ('ANSWER: B\nAfter reconsideration:\nANSWER: C', 'C'),
+            ('Rationale: My initial ANSWER: B was wrong.', ''),
+            ('ANSWER: A\r\n  answer : p.\r\n', 'P'),
+            ('answer: C because the other options are incorrect.', 'C'),
             ('ANSWER: A\nANSWER: c\n', 'C'),
             ('answer: p.\nMore explanation', 'P'),
             ('ANSWER: A\nANSWER: Paris', 'A'),
