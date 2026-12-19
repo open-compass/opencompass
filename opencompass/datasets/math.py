@@ -65,36 +65,19 @@ def extract_boxed_answer(pred_str, strip_double_curly_brace=False):
     return answer
 
 
-# A whole answer written with thousands separators: "1,000", "1{,}000,000",
-# "1{,}000.5". Plain integers without separators do not match.
-_THOUSANDS_GROUPS = re.compile(r'[+-]?\d{1,3}(?:(?:\{,\}|,)\d{3})+(?:\.\d+)?')
-_PLAIN_THOUSANDS = re.compile(r'[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?')
-# A number as it is written on its own: no leading zeros ("000" is not one).
-_STANDALONE_NUMBER = re.compile(r'(?:[1-9]\d*|0)(?:\.\d+)?')
-
-
-def _reads_as_a_list(number: str) -> bool:
-    """Whether every comma group could stand on its own as an answer.
-
-    "100,200" is both the number 100200 and the list "100 and 200", so it is
-    ambiguous. "100,000" can only be a number: "000" is not how a list item is
-    written. The `and` list normalizes to a comma list, so an ambiguous comma
-    number must not be collapsed again as a thousands separator.
-    """
-    groups = number.lstrip('+-').split(',')
-    return all(_STANDALONE_NUMBER.fullmatch(group) for group in groups)
+# A number written with thousands separators: "1,000", "1{,}000,000",
+# "1{,}000.5". The separator sits between a 1-3 digit head and 3-digit groups.
+_THOUSANDS_GROUP = r'(?<=\d)(?:\{,\}|,)(?=\d{3}(?!\d))'
 
 
 def normalize_final_answer(final_answer: str) -> str:
     """Normalize a final answer to a quantitative reasoning question."""
     # final_answer = final_answer.split('=')[-1]
-    # A "{,}" that is already here is a thousands separator. One that appears
-    # later comes from "\text{and}" after a strip step dropped the "\text",
-    # so it is a list separator and must not be read as a separator.
-    has_thousands_brace = '{,}' in final_answer
+    # ";" marks a list separator ("100 and 200"), so a list can never collapse
+    # into the concatenated digits of its items.
     SUBSTITUTIONS = [('an ', ''), ('a ', ''), ('.$', '$'), ('\\$', ''),
                      (r'\ ', ''), (' ', ''), ('mbox', 'text'),
-                     (',\\text{and}', ','), ('\\text{and}', ','),
+                     (',\\text{and}', ';'), ('\\text{and}', ';'),
                      ('\\text{m}', '\\text{}')]
     REMOVED_EXPRESSIONS = [
         'square', 'ways', 'integers', 'dollars', 'mph', 'inches', 'ft',
@@ -107,36 +90,12 @@ def normalize_final_answer(final_answer: str) -> str:
     ]
     for before, after in SUBSTITUTIONS:
         final_answer = final_answer.replace(before, after)
-    # "and" joins list items, so the comma it becomes is a list separator and
-    # never a thousands separator: "100 and 200" is the list "100,200".
-    final_answer = re.sub(r'(?<![A-Za-z])and(?![A-Za-z])', ',', final_answer)
+    # "and" joins list items, so it becomes the explicit list marker ";".
+    # "100 and 200" is the list "100;200", never the number 100200.
+    final_answer = re.sub(r'(?<![A-Za-z])and(?![A-Za-z])', ';', final_answer)
     # \le and \leq both mean "less than or equal", so they cannot be turned
     # into "<": that made strict and non-strict inequalities compare equal.
     final_answer = re.sub(r'\\le(?:q)?(?![a-zA-Z])', '<=', final_answer)
-    # "{,}" is LaTeX's explicit thousands separator, so a whole-answer number
-    # written with it is unambiguous and loses every separator:
-    # "1{,}000,000" -> "1000000". A plain comma is only read as a thousands
-    # separator when the groups cannot also be a list ("100,000"), and is kept
-    # as written when they can ("100,200" is also "$100 and 200$"). Keeping it
-    # also makes this function idempotent: its own output "100,200" from
-    # "math_postprocess" must not be collapsed on a second pass.
-    if has_thousands_brace:
-        if _THOUSANDS_GROUPS.fullmatch(final_answer) is not None:
-            final_answer = final_answer.replace('{,}', '').replace(',', '')
-        else:
-            # "{,}" outside a whole thousands number separates digits when a
-            # 3-digit group follows ("(1{,}000)"), and is a plain comma
-            # otherwise ("3{,}4").
-            final_answer = re.sub(r'(?<=\d)\{,\}(?=\d{3}(?!\d))', '',
-                                  final_answer)
-            final_answer = final_answer.replace('{,}', ',')
-    else:
-        # Without an explicit "{,}" the only "{,}" that can appear here is a
-        # "\text{and}" whose "\text" was stripped, so it is a plain comma.
-        final_answer = final_answer.replace('{,}', ',')
-        if (_PLAIN_THOUSANDS.fullmatch(final_answer) is not None
-                and not _reads_as_a_list(final_answer)):
-            final_answer = final_answer.replace(',', '')
     for expr in REMOVED_EXPRESSIONS:
         final_answer = final_answer.replace(expr, '')
 
@@ -174,6 +133,17 @@ def normalize_final_answer(final_answer: str) -> str:
     final_answer = re.sub(r'(frac)([^{])(.)', 'frac{\\2}{\\3}', final_answer)
     final_answer = re.sub(r'(sqrt)([^{])', 'sqrt{\\2}', final_answer)
     final_answer = final_answer.replace('$', '')
+
+    # Thousands separators belong to the number, so they fold into its digits:
+    # "1,600", "12,345" and "1{,}000,000" become 1600, 12345 and 1000000.
+    # This runs after the LaTeX wrapping is removed, so "$1,000$" and
+    # "\boxed{1,600}" normalize exactly like the bare number. Doing it in one
+    # place also keeps the function idempotent: its output never carries a
+    # thousands separator that a second pass could collapse again.
+    final_answer = re.sub(_THOUSANDS_GROUP, '', final_answer)
+    # A comma that is not a thousands separator joins list items, so mark it
+    # ";" to keep a list distinct from the number without commas.
+    final_answer = final_answer.replace('{,}', ',').replace(',', ';')
 
     return final_answer
 
@@ -480,8 +450,8 @@ class MATHEvaluator(BaseEvaluator):
             string = string.replace('inf', '\\infty')
         string = string.replace('+\\inity', '\\infty')
 
-        # "and" is handled by normalize_final_answer, which keeps it a list
-        # separator instead of letting it look like a thousands separator.
+        # "and" is handled by normalize_final_answer, which turns it into the
+        # list marker ";" rather than a thousands separator.
         string = string.replace('\\mathbf', '')
 
         # use regex to remove \mbox{...}
