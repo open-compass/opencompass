@@ -29,7 +29,9 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
 
     def test_reads_a_verdict_followed_by_a_dash(self):
         for text in ('The answer is yes - because cats have fur.',
-                     'The answer is yes — because cats have fur.'):
+                     'The answer is yes — because cats have fur.',
+                     'yes - because cats have fur.',
+                     'yes — because cats have fur.'):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), 'yes')
 
