@@ -21,6 +21,41 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
                          '')
         self.assertEqual(strategyqa_pred_postprocess('Everyone has eyes.'), '')
 
+    def test_does_not_match_a_verdict_at_the_start_of_a_longer_word(self):
+        # The right-hand word boundary keeps the capitalised "No"/"Yes" that
+        # opens "Not", "Nothing" or "Yesterday" out, even though the
+        # sentence-opening rule accepts a capitalised verdict.
+        for text, expected in (
+            ('Not enough evidence, so yes.', 'yes'),
+            ('Yesterday is irrelevant here. The answer is unclear.', ''),
+            ('Nothing in the evidence supports it. '
+             'The answer is unclear.', ''),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_does_not_treat_no_one_as_a_verdict(self):
+        # "no one" is a phrase, not an answer, with or without a marker.
+        for text in ('No one knows.', 'There is no one here.',
+                     'The answer is no one knows.'):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), '')
+
+    def test_reads_an_upper_case_sentence_opening_verdict(self):
+        # An all-caps verdict is a capitalised verdict: main reads it too.
+        for text, expected in (('YES IT IS.', 'yes'), ('YES.', 'yes'),
+                               ('NO IT IS NOT.', 'no')):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_no_doubt_is_not_a_verdict_in_either_case(self):
+        # The guard applies before the sentence-opening rule, so the lower-case
+        # phrase and the capitalised sentence agree.
+        for text in ('no doubt', 'No doubt.', 'NO DOUBT.', 'no matter',
+                     'No matter.'):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), '')
+
     def test_reads_a_single_paragraph_verdict(self):
         self.assertEqual(strategyqa_pred_postprocess('The answer is no.'),
                          'no')
@@ -56,6 +91,7 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
             ('yes and cats have fur.', 'yes'),
             ('yes 100%.', 'yes'),
             ('no given the evidence.', 'no'),
+            ('The answer is Yes indeed.', 'yes'),
         ):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), expected)
