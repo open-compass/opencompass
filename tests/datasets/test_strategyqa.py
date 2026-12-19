@@ -63,17 +63,16 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         self.assertEqual(strategyqa_pred_postprocess(text), 'no')
 
     def test_reads_a_verdict_wrapped_in_curly_quotes(self):
-        for text, expected in (('The answer is “yes”.', 'yes'),
-                               ('The answer is ‘no’.', 'no'), ('“no”', 'no'),
-                               ('‘yes’', 'yes')):
+        for text, expected in (('The answer is “yes”.',
+                                'yes'), ('The answer is ‘no’.', 'no'),
+                               ('“no”', 'no'), ('‘yes’', 'yes')):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), expected)
 
     def test_reads_a_verdict_followed_by_full_width_punctuation(self):
-        for text, expected in (('yes。', 'yes'), ('no！', 'no'),
-                               ('yes？', 'yes'), ('yes；', 'yes'),
-                               ('yes：', 'yes'), ('yes、', 'yes'),
-                               ('yes…', 'yes')):
+        for text, expected in (('yes。', 'yes'), ('no！', 'no'), ('yes？', 'yes'),
+                               ('yes；', 'yes'), ('yes：', 'yes'),
+                               ('yes、', 'yes'), ('yes…', 'yes')):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), expected)
 
@@ -107,8 +106,8 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         for text, expected in (('Yes indeed.', 'yes'), ('Yes it is.', 'yes'),
                                ('Yes of course.', 'yes'), ('No way.', 'no'),
                                ('No it is not.', 'no'), ('No sir.', 'no'),
-                               ('So. Yes indeed.', 'yes'),
-                               ('Yes\ncats can fly.', 'yes')):
+                               ('So. Yes indeed.',
+                                'yes'), ('Yes\ncats can fly.', 'yes')):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), expected)
         self.assertEqual(
