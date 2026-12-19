@@ -68,6 +68,11 @@ def extract_boxed_answer(pred_str, strip_double_curly_brace=False):
 def normalize_final_answer(final_answer: str) -> str:
     """Normalize a final answer to a quantitative reasoning question."""
     # final_answer = final_answer.split('=')[-1]
+    # "and" joins list items, so a comma that comes from it is a list
+    # separator. Such a comma must not be read as a thousands separator:
+    # "100 and 200" is the list "100,200", not the number 100200.
+    has_list_and = re.search(r'(?<![A-Za-z])and(?![A-Za-z])',
+                             final_answer) is not None
     SUBSTITUTIONS = [('an ', ''), ('a ', ''), ('.$', '$'), ('\\$', ''),
                      (r'\ ', ''), (' ', ''), ('mbox', 'text'),
                      (',\\text{and}', ','), ('\\text{and}', ','),
@@ -83,11 +88,13 @@ def normalize_final_answer(final_answer: str) -> str:
     ]
     for before, after in SUBSTITUTIONS:
         final_answer = final_answer.replace(before, after)
+    final_answer = re.sub(r'(?<![A-Za-z])and(?![A-Za-z])', ',', final_answer)
     # \le and \leq both mean "less than or equal", so they cannot be turned
     # into "<": that made strict and non-strict inequalities compare equal.
     final_answer = re.sub(r'\\le(?:q)?(?![a-zA-Z])', '<=', final_answer)
     # "{,}" is a thousands separator in "1{,}000", a plain comma in "3{,}4".
-    final_answer = re.sub(r'(?<=\d)\{,\}(?=\d{3}(?!\d))', '', final_answer)
+    if not has_list_and:
+        final_answer = re.sub(r'(?<=\d)\{,\}(?=\d{3}(?!\d))', '', final_answer)
     final_answer = final_answer.replace('{,}', ',')
     for expr in REMOVED_EXPRESSIONS:
         final_answer = final_answer.replace(expr, '')
@@ -128,8 +135,10 @@ def normalize_final_answer(final_answer: str) -> str:
     final_answer = final_answer.replace('$', '')
 
     # Normalize 100,000 -> 100000, but only when the whole answer is a number
-    # with thousands separators. A list such as "1,2" must stay a list.
-    if re.fullmatch(r'[+-]?\d{1,3}(,\d{3})+(\.\d+)?', final_answer):
+    # with thousands separators. A list such as "1,2" or "100 and 200" must
+    # stay a list.
+    if (not has_list_and
+            and re.fullmatch(r'[+-]?\d{1,3}(,\d{3})+(\.\d+)?', final_answer)):
         final_answer = final_answer.replace(',', '')
 
     return final_answer
@@ -437,8 +446,8 @@ class MATHEvaluator(BaseEvaluator):
             string = string.replace('inf', '\\infty')
         string = string.replace('+\\inity', '\\infty')
 
-        # and
-        string = re.sub(r'(?<![A-Za-z])and(?![A-Za-z])', ',', string)
+        # "and" is handled by normalize_final_answer, which keeps it a list
+        # separator instead of letting it look like a thousands separator.
         string = string.replace('\\mathbf', '')
 
         # use regex to remove \mbox{...}

@@ -1,6 +1,7 @@
 import unittest
 
-from opencompass.datasets.math import MATHEvaluator, math_postprocess
+from opencompass.datasets.math import (MATHEvaluator, math_postprocess,
+                                       normalize_final_answer)
 
 # (version, prediction, gold, expected)
 EQUIVALENCE_CASES = [
@@ -20,7 +21,15 @@ EQUIVALENCE_CASES = [
     ('v1', '3{,}4', '3,4', True),
     ('v1', '(123, 456)', '(123456)', False),
     ('v1', '1,234,5678', '12345678', False),
+    ('v1', '$100 and 200$', '100200', False),
+    ('v2', '$100 and 200$', '100200', False),
+    ('v1', '$100 and 200$', '100,200', False),
+    ('v2', '$100 and 200$', '100,200', False),
+    ('v1', '$100 \\text{ and } 200$', '100200', False),
+    ('v2', '$100 \\text{ and } 200$', '100200', False),
     # same answer written differently must still match
+    ('v1', '$100 and 200$', '$100 \\text{ and } 200$', True),
+    ('v2', '$100 and 200$', '$100 \\text{ and } 200$', True),
     ('v1', 'x=3', '3', True),
     ('v2', 'x=3', '3', True),
     ('v1', 'x \\le 3', 'x<=3', True),
@@ -34,6 +43,7 @@ EQUIVALENCE_CASES = [
     ('v1', '0.5', '\\frac{1}{2}', True),
     ('v2', '2\\cdot 3', '2*3', True),
     ('v2', '3 and 4', '3,4', True),
+    ('v1', '3 and 4', '3,4', True),
     ('v2', '\\frac{1}{2}', '\\dfrac{1}{2}', True),
 ]
 
@@ -49,6 +59,11 @@ class TestMATHEvaluatorEquivalence(unittest.TestCase):
             with self.subTest(version=version, pred=pred, gold=gold):
                 self.assertIs(expected,
                               evaluators[version].is_equiv(pred, gold))
+
+    def test_and_separates_list_items(self):
+        self.assertEqual(normalize_final_answer('$100 and 200$'), '100,200')
+        self.assertEqual(normalize_final_answer('$100 \\text{ and } 200$'),
+                         '100,200')
 
     def test_comparison_in_postprocessed_answer_is_not_an_assignment(self):
         pred = math_postprocess('Final Answer: The final answer is $x\\le3$.')
