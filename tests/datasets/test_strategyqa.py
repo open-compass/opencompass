@@ -22,6 +22,24 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         self.assertEqual(strategyqa_pred_postprocess('The answer is no.'),
                          'no')
 
+    def test_reads_a_verdict_followed_by_a_because_clause(self):
+        self.assertEqual(
+            strategyqa_pred_postprocess(
+                'The answer is yes because cats have fur.'), 'yes')
+
+    def test_reads_a_verdict_followed_by_a_dash(self):
+        for text in ('The answer is yes - because cats have fur.',
+                     'The answer is yes — because cats have fur.'):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), 'yes')
+
+    def test_reads_a_negated_verdict(self):
+        self.assertEqual(strategyqa_pred_postprocess('The answer is not yes.'),
+                         'no')
+
+    def test_reads_the_first_verdict_of_a_slashed_answer(self):
+        self.assertEqual(strategyqa_pred_postprocess('yes/no'), 'yes')
+
     def test_ignores_a_longer_phrase_that_starts_with_no(self):
         text = ('The answer is yes.\n\n'
                 'The answer is no longer clear.')

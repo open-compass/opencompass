@@ -9,15 +9,21 @@ from opencompass.utils import get_data_path
 
 from .base import BaseDataset
 
-
 # A verdict counts only at the end of its phrase: `no.` is a verdict, while
-# `no longer clear` is not. Symbols cover quotes, parentheses and bold markers
-# around the verdict.
-_VERDICT_END = r"(?=\s*(?:[.,!?;:)\]}\"'*]|$)|\s*\n)"
+# `no longer clear` is not. Besides sentence punctuation, a dash or a `because`
+# clause can follow the verdict: `yes - because ...`, `yes — because ...`.
+_VERDICT_END = (r"(?=\s*(?:[.,!?;:/)\]}\"'*]|[-–—]|because\b|$)"
+                r"|\s*\n)")
 
 
 @TEXT_POSTPROCESSORS.register_module('strategyqa')
 def strategyqa_pred_postprocess(text: str) -> str:
+    # "The answer is not yes" is a negative verdict; the fallback below would
+    # otherwise read the `yes` that follows `not`.
+    negated = re.search(r'answer\s+is\s+not\s+(yes|no)' + _VERDICT_END, text,
+                        re.IGNORECASE)
+    if negated:
+        return 'no' if negated.group(1).lower() == 'yes' else 'yes'
     # An explicit "answer is yes/no" is the verdict; without one, the first
     # yes or no in the output is, since later ones sit in the reasoning.
     markers = list(
