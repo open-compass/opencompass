@@ -77,6 +77,43 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), expected)
 
+    def test_reads_a_verdict_followed_by_a_full_width_separator(self):
+        # Chinese and Japanese models write `yes，because ...`, wrap the
+        # verdict in full-width brackets or quotes, or close a sentence with
+        # `）` after a plain word.
+        for text, expected in (
+            ('yes，because cats have fur.', 'yes'),
+            ('no，because cats have fur.', 'no'),
+            ('（yes）', 'yes'),
+            ('（no）', 'no'),
+            ('「yes」', 'yes'),
+            ('【yes】', 'yes'),
+            ('『no』', 'no'),
+            ('《yes》', 'yes'),
+            ('yes）', 'yes'),
+            ('yes】', 'yes'),
+            ('yes」', 'yes'),
+            ('yes』', 'yes'),
+            ('yes》', 'yes'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_reads_a_sentence_opening_verdict_before_a_word(self):
+        # main reads the first yes/no wherever it appears, so a capitalised
+        # verdict that opens a sentence and is followed by an ordinary word is
+        # an answer. A lower-case verdict still has to end its phrase, which
+        # keeps `no longer clear` out.
+        for text, expected in (('Yes indeed.', 'yes'), ('Yes it is.', 'yes'),
+                               ('Yes of course.', 'yes'), ('No way.', 'no'),
+                               ('No it is not.', 'no'), ('No sir.', 'no'),
+                               ('So. Yes indeed.', 'yes'),
+                               ('Yes\ncats can fly.', 'yes')):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+        self.assertEqual(
+            strategyqa_pred_postprocess('The answer is no longer clear.'), '')
+
     def test_reads_a_negated_verdict_without_the_marker(self):
         # `cannot` is not a marker phrase, so the fallback has to read the
         # negation instead of returning the first `yes` it sees.
@@ -84,6 +121,17 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         self.assertEqual(strategyqa_pred_postprocess(text), 'no')
         text = 'This is not a yes, it is a no.'
         self.assertEqual(strategyqa_pred_postprocess(text), 'no')
+
+    def test_a_plain_verdict_after_a_negated_one_wins(self):
+        # `not no` on its own reads as yes, but a model that restates the
+        # answer in the next sentence means the restated verdict.
+        self.assertEqual(
+            strategyqa_pred_postprocess('It is not no. It is no.'), 'no')
+        self.assertEqual(
+            strategyqa_pred_postprocess('It is not yes. It is yes.'), 'yes')
+        # Without a correction the negated reading still holds.
+        self.assertEqual(strategyqa_pred_postprocess('It is not yes.'), 'no')
+        self.assertEqual(strategyqa_pred_postprocess('It is not no.'), 'yes')
 
     def test_reads_a_verdict_followed_by_a_reason_on_the_next_line(self):
         # The marker path accepts a single newline, so the fallback does too

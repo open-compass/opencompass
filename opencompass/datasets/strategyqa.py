@@ -15,15 +15,19 @@ from .base import BaseDataset
 # verdict: `yes (because ...)`, `yes [because ...]`, `` `yes` ``,
 # `yes - because ...`, `yes — because ...`. Curly quotes and the full-width
 # punctuation produced by Chinese and Japanese models end a phrase too:
-# `The answer is “yes”.`, `yes。`.
-_VERDICT_SEPARATOR = (
-    r"[.,!?;:/)\]}\"'`*(\[。！？；：、…“”‘’]|[-–—]|(?i:because)\b|$")
+# `The answer is “yes”.`, `yes。`, `yes，because ...`, `（yes）`, `「yes」`.
+_VERDICT_SEPARATOR = (r"[.,!?;:/)\]}\"'`*(\[。！？；：、…“”‘’，）】」』》]"
+                      r"|[-–—]|(?i:because)\b|$")
 _VERDICT_END = r'(?=\s*(?:' + _VERDICT_SEPARATOR + r'|\n))'
 # "answer is not yes" is a negative verdict, so the marker carries the
 # negation instead of being a separate early return.
 _ANSWER_MARKER = re.compile(
     r'answer\s+is\s*(not\s+)?[:,]?\s*(yes|no)' + _VERDICT_END, re.IGNORECASE)
 _VERDICT_WORD = re.compile(r'(?<![A-Za-z])(?i:yes|no)')
+# A capitalised verdict can open a sentence and be followed by ordinary words:
+# `Yes indeed.`, `No way.` and `No it is not.` are answers, not phrases such as
+# `no longer clear`. A lower-case verdict keeps needing a separator.
+_SENTENCE_START = re.compile(r'(?:^|[.!?;:。！？；：]\s*|\n\s*)$')
 # A verdict negated in the same sentence states the opposite: `The answer
 # cannot be yes.` and `This is not a yes, ...` both mean no. Only a negator
 # that directly scopes the verdict counts, so `not necessarily yes` keeps its
@@ -39,6 +43,12 @@ def _ends_phrase(text: str, start: int, end: int) -> bool:
     """Whether the verdict spanning ``start``-``end`` closes its phrase."""
     rest = text[end:]
     if re.match(r'\s*(?:' + _VERDICT_SEPARATOR + r')', rest):
+        return True
+    # A capitalised verdict that opens a sentence is an answer even when an
+    # ordinary word follows it (`Yes indeed.`), while a lower-case verdict
+    # still has to end its phrase so `no longer clear` is not a verdict.
+    if text[start:end] in ('Yes', 'No') and _SENTENCE_START.search(
+            text[:start]):
         return True
     # A wrapped line is normally a continuation (`There is no\ndoubt.`), so it
     # only ends the phrase when the next line starts a new sentence or when
@@ -62,8 +72,8 @@ def _is_negated(text: str, start: int) -> bool:
 def strategyqa_pred_postprocess(text: str) -> str:
     # An explicit "answer is yes/no" is the verdict, and the last one wins: a
     # model that corrects itself ends with the answer it wants. Without a
-    # marker, the first yes or no in the output is, since later ones sit in the
-    # reasoning.
+    # marker, the first plain verdict is, since later ones sit in the
+    # reasoning. A negated verdict only holds while no plain verdict follows.
     markers = list(_ANSWER_MARKER.finditer(text))
     if markers:
         marker = markers[-1]
@@ -71,14 +81,20 @@ def strategyqa_pred_postprocess(text: str) -> str:
         if marker.group(1):
             verdict = 'no' if verdict == 'yes' else 'yes'
         return verdict
+    negated_verdict = ''
     for match in _VERDICT_WORD.finditer(text):
         if not _ends_phrase(text, match.start(), match.end()):
             continue
         verdict = match.group(0).lower()
         if _is_negated(text, match.start()):
-            verdict = 'no' if verdict == 'yes' else 'yes'
+            # A negated verdict can be corrected by a later sentence:
+            # `It is not no. It is no.` means no. Keep the negated reading as
+            # a fallback and let a later plain verdict win.
+            if not negated_verdict:
+                negated_verdict = 'no' if verdict == 'yes' else 'yes'
+            continue
         return verdict
-    return ''
+    return negated_verdict
 
 
 @TEXT_POSTPROCESSORS.register_module('strategyqa_dataset')
