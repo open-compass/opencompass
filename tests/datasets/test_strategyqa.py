@@ -62,6 +62,37 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         text = 'The answer is yes. The answer is not yes.'
         self.assertEqual(strategyqa_pred_postprocess(text), 'no')
 
+    def test_reads_a_verdict_wrapped_in_curly_quotes(self):
+        for text, expected in (('The answer is “yes”.', 'yes'),
+                               ('The answer is ‘no’.', 'no'), ('“no”', 'no'),
+                               ('‘yes’', 'yes')):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_reads_a_verdict_followed_by_full_width_punctuation(self):
+        for text, expected in (('yes。', 'yes'), ('no！', 'no'),
+                               ('yes？', 'yes'), ('yes；', 'yes'),
+                               ('yes：', 'yes'), ('yes、', 'yes'),
+                               ('yes…', 'yes')):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_reads_a_negated_verdict_without_the_marker(self):
+        # `cannot` is not a marker phrase, so the fallback has to read the
+        # negation instead of returning the first `yes` it sees.
+        text = 'The answer cannot be yes. It is no.'
+        self.assertEqual(strategyqa_pred_postprocess(text), 'no')
+        text = 'This is not a yes, it is a no.'
+        self.assertEqual(strategyqa_pred_postprocess(text), 'no')
+
+    def test_reads_a_verdict_followed_by_a_reason_on_the_next_line(self):
+        # The marker path accepts a single newline, so the fallback does too
+        # when the next line starts a new sentence.
+        for text in ('yes\nThe reason is that cats have fur.',
+                     'The answer is yes\nThe reason is that cats have fur.'):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), 'yes')
+
     def test_does_not_end_a_phrase_at_a_wrapped_line(self):
         text = 'There is no\ndoubt. So yes.'
         self.assertEqual(strategyqa_pred_postprocess(text), 'yes')

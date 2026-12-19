@@ -13,17 +13,49 @@ from .base import BaseDataset
 # `no longer clear` is not. Besides sentence punctuation, a closing bracket,
 # quote or backtick, a slash, a dash or a `because` clause can follow the
 # verdict: `yes (because ...)`, `yes [because ...]`, `` `yes` ``,
-# `yes - because ...`, `yes — because ...`.
-_VERDICT_SEPARATOR = r"[.,!?;:/)\]}\"'`*(\[]|[-–—]|because\b|$"
+# `yes - because ...`, `yes — because ...`. Curly quotes and the full-width
+# punctuation produced by Chinese and Japanese models end a phrase too:
+# `The answer is “yes”.`, `yes。`.
+_VERDICT_SEPARATOR = (
+    r"[.,!?;:/)\]}\"'`*(\[。！？；：、…“”‘’]|[-–—]|(?i:because)\b|$")
 _VERDICT_END = r'(?=\s*(?:' + _VERDICT_SEPARATOR + r'|\n))'
-# The marker-less fallback must not read a wrapped line as a phrase end:
-# `There is no\ndoubt.` is one sentence, while a blank line ends it.
-_VERDICT_END_FALLBACK = (r'(?=\s*(?:' + _VERDICT_SEPARATOR +
-                         r'|\n\s*(?:\n|$)))')
 # "answer is not yes" is a negative verdict, so the marker carries the
 # negation instead of being a separate early return.
 _ANSWER_MARKER = re.compile(
     r'answer\s+is\s*(not\s+)?[:,]?\s*(yes|no)' + _VERDICT_END, re.IGNORECASE)
+_VERDICT_WORD = re.compile(r'(?<![A-Za-z])(?i:yes|no)')
+# A verdict negated in the same sentence states the opposite: `The answer
+# cannot be yes.` and `This is not a yes, ...` both mean no. Only a negator
+# that directly scopes the verdict counts, so `not necessarily yes` keeps its
+# `yes` reading.
+_SENTENCE_BOUNDARY = re.compile(r'[.!?;:。！？；：]')
+_NEGATION_SCOPE = re.compile(
+    r"(?:\b(?:cannot|can't|not|never|isn't|aren't|wasn't|weren't|don't|"
+    r"doesn't|didn't|couldn't|wouldn't|shouldn't|won't)\s+"
+    r"(?:(?:be|a|an|the)\s+)*)$", re.IGNORECASE)
+
+
+def _ends_phrase(text: str, start: int, end: int) -> bool:
+    """Whether the verdict spanning ``start``-``end`` closes its phrase."""
+    rest = text[end:]
+    if re.match(r'\s*(?:' + _VERDICT_SEPARATOR + r')', rest):
+        return True
+    # A wrapped line is normally a continuation (`There is no\ndoubt.`), so it
+    # only ends the phrase when the next line starts a new sentence or when
+    # the verdict itself opens a clause (`yes\nThe reason ...`).
+    if not re.match(r'[ \t]*\r?\n', rest):
+        return False
+    next_line = re.sub(r'^[ \t]*\r?\n', '', rest)
+    if re.match(r'[ \t]*(?:[A-Z0-9]|\r?\n|$)', next_line):
+        return True
+    clause_start = re.search(r'(?:^|[.!?;:。！？；：\n])\s*$', text[:start])
+    return clause_start is not None
+
+
+def _is_negated(text: str, start: int) -> bool:
+    """Whether a negator directly scopes the verdict at ``start``."""
+    sentence = _SENTENCE_BOUNDARY.split(text[:start])[-1]
+    return _NEGATION_SCOPE.search(sentence) is not None
 
 
 @TEXT_POSTPROCESSORS.register_module('strategyqa')
@@ -39,10 +71,13 @@ def strategyqa_pred_postprocess(text: str) -> str:
         if marker.group(1):
             verdict = 'no' if verdict == 'yes' else 'yes'
         return verdict
-    match = re.search(r'(?<![a-z])(yes|no)' + _VERDICT_END_FALLBACK,
-                      text.lower())
-    if match:
-        return match.group(1)
+    for match in _VERDICT_WORD.finditer(text):
+        if not _ends_phrase(text, match.start(), match.end()):
+            continue
+        verdict = match.group(0).lower()
+        if _is_negated(text, match.start()):
+            verdict = 'no' if verdict == 'yes' else 'yes'
+        return verdict
     return ''
 
 
