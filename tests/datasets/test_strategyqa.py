@@ -30,6 +30,45 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
             strategyqa_pred_postprocess(
                 'The answer is yes because cats have fur.'), 'yes')
 
+    def test_reads_a_verdict_followed_by_an_explanatory_continuation(self):
+        # A reason can follow the verdict without punctuation. The marker
+        # accepts `The answer is yes since ...`, and the marker-less fallback
+        # accepts the same continuations after a plain verdict.
+        for text, expected in (
+            ('The answer is yes since cats have fur.', 'yes'),
+            ('The answer is yes as cats have fur.', 'yes'),
+            ('The answer is yes for cats have fur.', 'yes'),
+            ('The answer is yes due to their fur.', 'yes'),
+            ('yes since cats have fur.', 'yes'),
+            ('no as cats cannot fly.', 'no'),
+            ('yes for cats have fur.', 'yes'),
+            ('no due to their fur.', 'no'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_reads_a_verdict_followed_by_a_bare_continuation(self):
+        # `indeed`, `and`, `given` and a percentage continue a verdict, while a
+        # continuation that turns the phrase into uncertainty does not.
+        for text, expected in (
+            ('yes indeed.', 'yes'),
+            ('no indeed.', 'no'),
+            ('yes and cats have fur.', 'yes'),
+            ('yes 100%.', 'yes'),
+            ('no given the evidence.', 'no'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_reads_the_first_verdict_of_a_disjunction(self):
+        # `yes or no` reads like `yes/no`: the first verdict is the answer.
+        self.assertEqual(strategyqa_pred_postprocess('It could be yes or no.'),
+                         'yes')
+        self.assertEqual(
+            strategyqa_pred_postprocess('The answer is yes or no.'), 'yes')
+        self.assertEqual(strategyqa_pred_postprocess('It could be no or yes.'),
+                         'no')
+
     def test_reads_a_verdict_followed_by_a_dash(self):
         for text in ('The answer is yes - because cats have fur.',
                      'The answer is yes — because cats have fur.',

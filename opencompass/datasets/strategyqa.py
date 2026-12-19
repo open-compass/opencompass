@@ -9,20 +9,28 @@ from opencompass.utils import get_data_path
 
 from .base import BaseDataset
 
-# A verdict counts only at the end of its phrase: `no.` is a verdict, while
+# A verdict normally ends its phrase: `no.` is a verdict, while
 # `no longer clear` is not. Besides sentence punctuation, a closing bracket,
-# quote or backtick, a slash, a dash or a `because` clause can follow the
-# verdict: `yes (because ...)`, `yes [because ...]`, `` `yes` ``,
-# `yes - because ...`, `yes — because ...`. Curly quotes and the full-width
-# punctuation produced by Chinese and Japanese models end a phrase too:
-# `The answer is “yes”.`, `yes。`, `yes，because ...`, `（yes）`, `「yes」`.
-_VERDICT_SEPARATOR = (r"[.,!?;:/)\]}\"'`*(\[。！？；：、…“”‘’，）】」』》]"
-                      r"|[-–—]|(?i:because)\b|$")
-_VERDICT_END = r'(?=\s*(?:' + _VERDICT_SEPARATOR + r'|\n))'
-# "answer is not yes" is a negative verdict, so the marker carries the
-# negation instead of being a separate early return.
+# quote or backtick, a slash, a dash or an explanatory continuation can follow
+# the verdict: `yes (because ...)`, `yes [because ...]`, `` `yes` ``,
+# `yes - because ...`, `yes since cats have fur.`, `yes or no`, `yes 100%`.
+# The continuations are `because`, `since`, `as`, `for`, `due to`, `indeed`,
+# `and`, `or` and `given`. Curly quotes and the full-width punctuation produced
+# by Chinese and Japanese models end a phrase too: `The answer is “yes”.`,
+# `yes。`, `yes，because ...`, `（yes）`, `「yes」`.
+_VERDICT_SEPARATOR = (
+    r"[.,!?;:/)\]}\"'`*(\[。！？；：、…“”‘’，）】」』》]"
+    r"|[-–—]"
+    r"|(?i:because|since|as|for|due\s+to|indeed|and|or|given)\b"
+    r"|(?<=\s)\d|$")
+# After an `answer is` marker the verdict is the answer even when a reason
+# follows (`The answer is yes since cats have fur.`). Only a continuation that
+# turns the phrase into uncertainty (`no longer clear`, `no doubt`) is not a
+# verdict. "answer is not yes" is a negative verdict, so the marker carries
+# the negation instead of being a separate early return.
 _ANSWER_MARKER = re.compile(
-    r'answer\s+is\s*(not\s+)?[:,]?\s*(yes|no)' + _VERDICT_END, re.IGNORECASE)
+    r'answer\s+is\s*(not\s+)?[:,]?\s*(yes|no)\b'
+    r'(?!\s+(?:longer|doubt|matter|more)\b)', re.IGNORECASE)
 _VERDICT_WORD = re.compile(r'(?<![A-Za-z])(?i:yes|no)')
 # A capitalised verdict can open a sentence and be followed by ordinary words:
 # `Yes indeed.`, `No way.` and `No it is not.` are answers, not phrases such as
