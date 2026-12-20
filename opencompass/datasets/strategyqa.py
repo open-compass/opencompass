@@ -22,7 +22,7 @@ from .base import BaseDataset
 # `（yes）`, `「yes」`.
 _VERDICT_SEPARATOR = (
     r"[.,!?;:/)\]}\"'`*(\[。！？；：、…“”‘’，）】」』》]"
-    r"|[-–—]"
+    r"|[-\u2010\u2011\u2012\u2013\u2014\u2212]"
     r"|(?i:because|since|as|for|due\s+to|indeed|and|or|given)\b"
     r"|(?<=\s)\d|$")
 # After an `answer is` marker the verdict is the answer even when a reason
@@ -30,10 +30,13 @@ _VERDICT_SEPARATOR = (
 # turns the phrase into uncertainty (`no longer clear`, `no doubt`,
 # `no matter`, `no more`, `no one`) is not a verdict. "answer is not yes" is a
 # negative verdict, so the marker carries the negation instead of being a
-# separate early return.
+# separate early return. The phrase starts with `no`, so the guard sits on the
+# `no` alternative: `yes-one` is still a verdict. The phrase may be hyphenated
+# (`no-one`, `no‑one`), as in the guards below.
 _ANSWER_MARKER = re.compile(
-    r'answer\s+is\s*(not\s+)?[:,]?\s*(yes|no)\b'
-    r'(?!\s+(?:longer|doubt|matter|more|one)\b)', re.IGNORECASE)
+    r'answer\s+is\s*(not\s+)?[:,]?\s*'
+    r'(yes\b|no\b(?![\s\-\u2010\u2011\u2012\u2212]+'
+    r'(?:longer|doubt|matter|more|one)\b))', re.IGNORECASE)
 # A verdict is a whole word: the lookbehind keeps the `no` in `not` or `known`
 # out, and the lookahead keeps the `No` in `Not`, `Nothing` or `Yesterday` out
 # even when the sentence-opening rule would accept the verdict.
@@ -41,28 +44,55 @@ _VERDICT_WORD = re.compile(r'(?<![A-Za-z])(?i:yes|no)(?![A-Za-z])')
 # `no doubt`, `no matter` and `no one` are idioms that start a longer phrase
 # instead of answering the question. The guard runs before the sentence-opening
 # rule, so `no doubt` and `No doubt.` stay non-verdicts, and the hyphenated
-# `No-one knows.` reads like `No one knows.`.
-_NON_VERDICT_FOLLOW = re.compile(r'(?:\s+|-)(?:doubt|matter|one)\b',
-                                 re.IGNORECASE)
+# `No-one knows.` reads like `No one knows.` in every hyphen spelling
+# (`No‑one`, `No−one`).
+_NON_VERDICT_FOLLOW = re.compile(
+    r'(?:\s+|[-\u2010\u2011\u2012\u2212])(?:doubt|matter|one)\b',
+    re.IGNORECASE)
 # `no longer ...` and `no more ...` carry the phrase on (`no longer clear`),
 # but `No longer.` and `No more.` on their own are answers, so the guard only
 # holds while the phrase does not end where it starts.
-_NON_VERDICT_CARRY_ON = re.compile(r'(?:\s+|-)(?:longer|more)\b',
-                                   re.IGNORECASE)
+_NON_VERDICT_CARRY_ON = re.compile(
+    r'(?:\s+|[-\u2010\u2011\u2012\u2212])(?:longer|more)\b', re.IGNORECASE)
 # A verdict that opens a sentence can be followed by ordinary words, whatever
 # its case: `Yes indeed.`, `YES IT IS.`, `No way.`, `No it is not.` and
 # `yes it is possible` are answers, not phrases such as `no longer clear`. A
 # verdict inside a sentence keeps needing a separator.
 _SENTENCE_START = re.compile(r'(?:^|[.!?;:。！？；：]\s*|\n\s*)$')
+_SENTENCE_BOUNDARY = re.compile(r'[.!?;:。！？；：]')
 # A verdict negated in the same sentence states the opposite: `The answer
 # cannot be yes.`, `This is not a yes, ...` and `I cannot say yes.` all mean
 # no. Only a negator that directly scopes the verdict, possibly through a
-# reporting verb, counts, so `not necessarily yes` keeps its `yes` reading.
-_SENTENCE_BOUNDARY = re.compile(r'[.!?;:。！？；：]')
+# short gap, counts, so `not necessarily yes` keeps its `yes` reading. The gap
+# holds a reporting verb (`I cannot confirm that yes.`), a `that`, an adverb
+# that keeps the negation strong (`I cannot really say yes.`), a comma
+# (`I cannot, honestly, say yes.`) or a quote (`The answer is not "yes".`).
+# `necessarily` is deliberately absent: it weakens the negation instead of
+# carrying it.
+_NEGATION_FILLER = (
+    r'be|a|an|the|that|say|confirm|claim|state|tell|answer|really|possibly|'
+    r'honestly|actually|truly|certainly|probably|definitely|clearly|'
+    r'obviously|simply|even|ever')
 _NEGATION_SCOPE = re.compile(
-    r"(?:\b(?:cannot|can't|not|never|isn't|aren't|wasn't|weren't|don't|"
-    r"doesn't|didn't|couldn't|wouldn't|shouldn't|won't)\s+"
-    r"(?:(?:be|a|an|the|say|confirm|claim|state|tell)\s+)*)$", re.IGNORECASE)
+    r"(?:\b(?:cannot|can['’]t|not|never|isn['’]t|aren['’]t|wasn['’]t|"
+    r"weren['’]t|don['’]t|doesn['’]t|didn['’]t|couldn['’]t|wouldn['’]t|"
+    r"shouldn['’]t|won['’]t)"
+    r'(?:[\s,，]+(?:[“”‘’"\'`]?(?:' + _NEGATION_FILLER + r')\b)?'
+    r'[\s,，]*)*'
+    r'[“”‘’"\'`]?\s*)$', re.IGNORECASE)
+# main reads the `no` inside a negated predicate (`Cats cannot fly.`,
+# `That's not true.`), so a text with no verdict word still answers no when it
+# negates a predicate. Only whole negators count, and the `no <phrase>` idioms
+# stay out, so `No one knows.` and `no doubt` keep their empty reading while
+# `There is no evidence ...` is no.
+_NEGATED_PREDICATE = re.compile(
+    r"\b(?:not|never|cannot|can['’]t|isn['’]t|aren['’]t|wasn['’]t|"
+    r"weren['’]t|don['’]t|doesn['’]t|didn['’]t|couldn['’]t|wouldn['’]t|"
+    r"shouldn['’]t|won['’]t)\b", re.IGNORECASE)
+_THERE_IS_NO = re.compile(
+    r'\bthere\s+(?:is|are|was|were)\s+no\b'
+    r'(?![\s\-\u2010\u2011\u2012\u2212]+(?:longer|doubt|matter|more|one)\b)',
+    re.IGNORECASE)
 
 
 def _closes_phrase(rest: str) -> bool:
@@ -132,7 +162,14 @@ def strategyqa_pred_postprocess(text: str) -> str:
                 negated_verdict = 'no' if verdict == 'yes' else 'yes'
             continue
         return verdict
-    return negated_verdict
+    if negated_verdict:
+        return negated_verdict
+    # A negated predicate with no verdict word answers no, as on main:
+    # `That's not true.`, `Cats cannot fly.`, `It is not possible.` and
+    # `There is no evidence ...`.
+    if _NEGATED_PREDICATE.search(text) or _THERE_IS_NO.search(text):
+        return 'no'
+    return ''
 
 
 @TEXT_POSTPROCESSORS.register_module('strategyqa_dataset')

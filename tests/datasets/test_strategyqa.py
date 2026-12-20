@@ -15,10 +15,11 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         self.assertEqual(strategyqa_pred_postprocess(MULTI_PARAGRAPH), 'yes')
 
     def test_does_not_match_a_verdict_inside_a_word(self):
-        # A word-boundary lookbehind keeps the "no" in "not" and the "yes" in
+        # A word-boundary lookbehind keeps the "no" in "known" and the "yes" in
         # "eyes" from being read as verdicts.
-        self.assertEqual(strategyqa_pred_postprocess('Hamsters are not prey.'),
-                         '')
+        self.assertEqual(
+            strategyqa_pred_postprocess(
+                'Julius Caesar had fewer known descendants.'), '')
         self.assertEqual(strategyqa_pred_postprocess('Everyone has eyes.'), '')
 
     def test_does_not_match_a_verdict_at_the_start_of_a_longer_word(self):
@@ -38,6 +39,19 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         # "no one" is a phrase, not an answer, with or without a marker.
         for text in ('No one knows.', 'There is no one here.',
                      'The answer is no one knows.'):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), '')
+
+    def test_does_not_treat_a_hyphenated_no_phrase_as_a_verdict(self):
+        # The hyphenated form is guarded like the spaced form, with a plain
+        # hyphen and with the Unicode hyphens a model may emit. The marker path
+        # needs the same guard, since it does not go through the phrase check.
+        for text in ('The answer is no-one knows.',
+                     'The answer is no\u2010one knows.',
+                     'The answer is no\u2011one knows.',
+                     'The answer is no\u2212one knows.',
+                     'The answer is no-longer clear.',
+                     'The answer is no-more than that.'):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), '')
 
@@ -221,14 +235,26 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
                 self.assertEqual(strategyqa_pred_postprocess(text), expected)
 
     def test_treats_a_hyphenated_no_one_like_no_one(self):
-        for text in ('No-one knows.', 'no-one knows', 'There is no-one here.'):
+        for text in ('No-one knows.', 'no-one knows', 'There is no-one here.',
+                     'No\u2010one knows.', 'No\u2011one knows.',
+                     'No\u2212one knows.', 'There is no\u2011one here.'):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), '')
 
+    def test_keeps_a_hyphenated_yes_one_as_a_verdict(self):
+        # The `no` phrase guards only apply to `no`, so a hyphenated `yes-one`
+        # is a verdict with and without the marker. Both spellings agree.
+        for text in ('yes-one of them.', 'The answer is yes-one of them.',
+                     'yes\u2011one of them.'):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), 'yes')
+
     def test_reads_no_way_with_and_without_the_marker(self):
         # `no way.` is a sentence-opening verdict whatever its case, so the
-        # marker form and the bare form agree.
-        for text in ('no way.', 'No way.', 'The answer is no way.'):
+        # marker form and the bare form agree, and `No way to know.` reads like
+        # `no way.`.
+        for text in ('no way.', 'No way.', 'The answer is no way.',
+                     'No way to know.'):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), 'no')
 
@@ -246,6 +272,46 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
             ('I cannot say no.', 'yes'),
             ('I can say yes.', 'yes'),
             ('The answer is not necessarily yes.', 'yes'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_reads_a_negated_verdict_across_a_short_gap(self):
+        # The negator reaches the verdict through an adverb, a `that`, a comma
+        # or a quote, so these read as no. A curly apostrophe counts like a
+        # straight one, and `necessarily` still keeps the yes reading.
+        for text, expected in (
+            ('The answer is not "yes".', 'no'),
+            ('I cannot really say yes.', 'no'),
+            ('I cannot possibly say yes.', 'no'),
+            ('I cannot confirm that yes.', 'no'),
+            ('I cannot, honestly, say yes.', 'no'),
+            ('I cannot say "yes".', 'no'),
+            ('I cannot really say no.', 'yes'),
+            ('I can\u2019t say yes.', 'no'),
+            ('I can\u2019t really say yes.', 'no'),
+            ('The answer is not necessarily yes.', 'yes'),
+            ('It is not true that yes.', 'yes'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_reads_a_negated_predicate_as_no(self):
+        # main reads the `no` inside `not` and `cannot`, so a negated predicate
+        # with no verdict word answers no. The `no <phrase>` idioms and a
+        # verdict word inside a longer word stay out.
+        for text, expected in (
+            ("That's not true.", 'no'),
+            ('Cats cannot fly.', 'no'),
+            ('It is not possible.', 'no'),
+            ('There is no evidence that cats can fly.', 'no'),
+            ('There is no way to know.', 'no'),
+            ('Hamsters are not prey.', 'no'),
+            ('No one knows.', ''),
+            ('There is no one here.', ''),
+            ('No longer clear.', ''),
+            ('No more than that.', ''),
+            ('Everyone has eyes.', ''),
         ):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), expected)
