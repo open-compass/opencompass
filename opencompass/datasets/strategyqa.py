@@ -73,18 +73,27 @@ _NEGATION_FILLER = (
     r'be|a|an|the|that|say|confirm|claim|state|tell|answer|really|possibly|'
     r'honestly|actually|truly|certainly|probably|definitely|clearly|'
     r'obviously|simply|even|ever')
+# The gap is bounded: an unbounded `[\s,，]+ ... [\s,，]*` repeated by `*`
+# splits a run of spaces or commas in exponentially many ways, so a model
+# output such as `not` + 20 spaces + `sure it is yes.` takes tens of seconds
+# and blocks the evaluation. Three bounded gaps keep the reach short
+# without the backtracking, and `{1,3}`/`{0,4}` work on Python 3.9 (no
+# possessive quantifiers).
 _NEGATION_SCOPE = re.compile(
     r"(?:\b(?:cannot|can['’]t|not|never|isn['’]t|aren['’]t|wasn['’]t|"
     r"weren['’]t|don['’]t|doesn['’]t|didn['’]t|couldn['’]t|wouldn['’]t|"
     r"shouldn['’]t|won['’]t)"
-    r'(?:[\s,，]+(?:[“”‘’"\'`]?(?:' + _NEGATION_FILLER + r')\b)?'
-    r'[\s,，]*)*'
+    r'(?:[\s,，]{1,3}(?:[“”‘’"\'`]?(?:' + _NEGATION_FILLER + r')\b)?'
+    r'[\s,，]{0,4}){0,3}'
     r'[“”‘’"\'`]?\s*)$', re.IGNORECASE)
-# main reads the `no` inside a negated predicate (`Cats cannot fly.`,
-# `That's not true.`), so a text with no verdict word still answers no when it
-# negates a predicate. Only whole negators count, and the `no <phrase>` idioms
-# stay out, so `No one knows.` and `no doubt` keep their empty reading while
-# `There is no evidence ...` is no.
+# A text with no verdict word still answers no when it negates a predicate.
+# main reaches that through the `no` inside `not` and `cannot` (`That's not
+# true.`, `Cats cannot fly.`) and through `there is no ...`, but it returns ''
+# for the contracted negators and `never` (`It isn't true.`, `It won't work.`),
+# which this rule now reads as no. That widening is listed in the BC table of
+# the PR rather than described as matching main. Only whole negators count,
+# and the `no <phrase>` idioms stay out, so `No one knows.` and `no doubt` keep
+# their empty reading while `There is no evidence ...` is no.
 _NEGATED_PREDICATE = re.compile(
     r"\b(?:not|never|cannot|can['’]t|isn['’]t|aren['’]t|wasn['’]t|"
     r"weren['’]t|don['’]t|doesn['’]t|didn['’]t|couldn['’]t|wouldn['’]t|"
@@ -164,9 +173,10 @@ def strategyqa_pred_postprocess(text: str) -> str:
         return verdict
     if negated_verdict:
         return negated_verdict
-    # A negated predicate with no verdict word answers no, as on main:
-    # `That's not true.`, `Cats cannot fly.`, `It is not possible.` and
-    # `There is no evidence ...`.
+    # A negated predicate with no verdict word answers no: `That's not true.`,
+    # `Cats cannot fly.`, `It is not possible.` and `There is no evidence ...`
+    # match main, while `It isn't true.` and `It never happened.` change main's
+    # '' to no (see the BC table in the PR).
     if _NEGATED_PREDICATE.search(text) or _THERE_IS_NO.search(text):
         return 'no'
     return ''

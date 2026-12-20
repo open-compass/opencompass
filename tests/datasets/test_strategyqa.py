@@ -1,3 +1,4 @@
+import time
 import unittest
 
 from opencompass.datasets.strategyqa import strategyqa_pred_postprocess
@@ -298,8 +299,9 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
 
     def test_reads_a_negated_predicate_as_no(self):
         # main reads the `no` inside `not` and `cannot`, so a negated predicate
-        # with no verdict word answers no. The `no <phrase>` idioms and a
-        # verdict word inside a longer word stay out.
+        # with no verdict word answers no. The contracted negators and `never`
+        # are no here too, although main returns '' for them (BC change). The
+        # `no <phrase>` idioms and a verdict inside a longer word stay out.
         for text, expected in (
             ("That's not true.", 'no'),
             ('Cats cannot fly.', 'no'),
@@ -307,6 +309,11 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
             ('There is no evidence that cats can fly.', 'no'),
             ('There is no way to know.', 'no'),
             ('Hamsters are not prey.', 'no'),
+            ("It isn't true.", 'no'),
+            ("It doesn't work that way.", 'no'),
+            ("I didn't find any evidence.", 'no'),
+            ("It won't work.", 'no'),
+            ('It never happened.', 'no'),
             ('No one knows.', ''),
             ('There is no one here.', ''),
             ('No longer clear.', ''),
@@ -315,6 +322,20 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_a_long_run_of_separators_returns_quickly(self):
+        # The negation gap used to split a run of spaces in exponentially many
+        # ways: 20 spaces took about 27 s, so one model output could stall the
+        # whole evaluation. Both lengths must now return in milliseconds.
+        for size in (20, 2000):
+            text = 'not' + ' ' * size + 'sure it is yes.'
+            start = time.perf_counter()
+            verdict = strategyqa_pred_postprocess(text)
+            elapsed = time.perf_counter() - start
+            self.assertEqual(verdict, 'yes')
+            message = ('{} spaces took {:.3f} s, so the negation gap is '
+                       'backtracking again').format(size, elapsed)
+            self.assertLess(elapsed, 0.5, message)
 
     def test_reads_a_negated_verdict_without_the_marker(self):
         # `cannot` is not a marker phrase, so the fallback has to read the
