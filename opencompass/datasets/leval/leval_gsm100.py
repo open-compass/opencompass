@@ -34,6 +34,9 @@ def gsm100_postprocess(text: str) -> str:
     for i in range(len(ret)):
         if ret[i].isdigit():
             ret1 += ret[i]
+        # Stop at the decimal point, as LEval's process_math does.
+        if ret[i] == '.':
+            break
     return ret1
 
 
