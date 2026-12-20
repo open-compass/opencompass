@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 from copy import deepcopy
+from functools import cache
 from typing import Any, Dict, Iterable, List, Union
 
 import numpy as np
@@ -170,6 +171,19 @@ class BaseEvaluator:
         grouped_examples = self.group(n, all_details, original_dataset)
         can_calculate = False
         if len(all_details) != 0:
+            k_list = [k] if isinstance(k, int) else k
+
+            @cache
+            def g_pass_metrics(c):
+                """For fixed n and k, reuse metrics by correct count."""
+                metrics = {}
+                for _k in k_list:
+                    for threshold in (0.0, 0.25, 0.5, 0.75, 1.0):
+                        key = f'G-Pass@{_k}_{threshold}'
+                        metrics[key] = compute_g_pass_at_k(n, c, _k, threshold)
+                    metrics[f'mG-Pass@{_k}'] = compute_mg_pass_at_k(n, c, _k)
+                return metrics
+
             eval_details = []
             for example_abbr, examples in grouped_examples.items():
                 detail = {'predictions': [], 'example_abbr': example_abbr}
@@ -189,19 +203,8 @@ class BaseEvaluator:
                         can_calculate = True
                         c += int(example['detail']['cascade_correct'])
 
-                k_list = [k] if isinstance(k, int) else k
                 if can_calculate and n > 1 and max(k_list) > 1:
-                    thresholds = [0.0, 0.25, 0.5, 0.75, 1.0]
-                    for _k in k_list:
-                        for threshold in thresholds:
-                            g_pass = compute_g_pass_at_k(n=n,
-                                                         c=c,
-                                                         k=_k,
-                                                         t=threshold)
-                            detail[f'G-Pass@{_k}_{threshold}'] = g_pass
-                        detail[f'mG-Pass@{_k}'] = compute_mg_pass_at_k(n=n,
-                                                                       c=c,
-                                                                       k=_k)
+                    detail.update(g_pass_metrics(c))
 
                 eval_details.append(detail)
 
