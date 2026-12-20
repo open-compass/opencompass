@@ -364,17 +364,21 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         # Every rejected verdict used to copy the whole prefix and search it
         # again, so `'x yes cats can fly.' * 5000` (95 KB) took about 5 s. The
         # sentence check now walks back over the whitespace run, and the
-        # negation check stops at the previous sentence boundary.
+        # negation check only looks back over its bounded gap window, so a run
+        # of negated verdicts in one sentence is linear too:
+        # `'not yes, ' * 4000` used to take about 11 s.
+        cases = (('x yes cats can fly.', ''), ('not yes, ', 'no'))
         for size in (1000, 5000):
-            text = 'x yes cats can fly.' * size
-            start = time.perf_counter()
-            verdict = strategyqa_pred_postprocess(text)
-            elapsed = time.perf_counter() - start
-            self.assertEqual(verdict, '')
-            message = ('{} clauses ({} bytes) took {:.3f} s, so the fallback '
-                       'is scanning the whole prefix again').format(
-                           size, len(text), elapsed)
-            self.assertLess(elapsed, 0.5, message)
+            for unit, expected in cases:
+                text = unit * size
+                start = time.perf_counter()
+                verdict = strategyqa_pred_postprocess(text)
+                elapsed = time.perf_counter() - start
+                self.assertEqual(verdict, expected)
+                message = ('{!r} x {} ({} bytes) took {:.3f} s, so the '
+                           'fallback is scanning the whole prefix '
+                           'again').format(unit, size, len(text), elapsed)
+                self.assertLess(elapsed, 0.5, message)
 
     def test_reads_a_negated_verdict_without_the_marker(self):
         # `cannot` is not a marker phrase, so the fallback has to read the

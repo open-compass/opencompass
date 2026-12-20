@@ -109,6 +109,16 @@ def _closes_phrase(rest: str) -> bool:
     return re.match(r'\s*(?:' + _VERDICT_SEPARATOR + r')', rest) is not None
 
 
+# The bounded gap above spans at most about 60 characters: three repetitions
+# of up to 3 separators, a filler of at most 10 characters and 4 separators,
+# plus the negator and a quote. A negator further back cannot scope the
+# verdict, so `_is_negated` only looks at this window. Slicing `text[:start]`
+# and splitting it into sentences instead made a long output with many
+# negated verdicts quadratic (`'not yes, ' * 4000` took about 11 s), because
+# every verdict copied and rescanned the whole prefix.
+_NEGATION_LOOKBACK = 96
+
+
 def _opens_sentence(text: str, start: int, blank: bool = False) -> bool:
     """Whether ``start`` follows a sentence boundary.
 
@@ -128,14 +138,6 @@ def _opens_sentence(text: str, start: int, blank: bool = False) -> bool:
     if index < 0:
         return blank or start == 0 or newline
     return text[index] in _SENTENCE_SEPARATORS or newline
-
-
-def _sentence_start(text: str, start: int) -> int:
-    """The offset just after the last sentence boundary before ``start``."""
-    index = start - 1
-    while index >= 0 and text[index] not in _SENTENCE_SEPARATORS:
-        index -= 1
-    return index + 1
 
 
 def _ends_phrase(text: str, start: int, end: int) -> bool:
@@ -169,8 +171,11 @@ def _ends_phrase(text: str, start: int, end: int) -> bool:
 
 def _is_negated(text: str, start: int) -> bool:
     """Whether a negator directly scopes the verdict at ``start``."""
-    sentence = text[_sentence_start(text, start):start]
-    return _NEGATION_SCOPE.search(sentence) is not None
+    index = start - 1
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    window_start = max(0, index + 1 - _NEGATION_LOOKBACK)
+    return _NEGATION_SCOPE.search(text[window_start:start]) is not None
 
 
 @TEXT_POSTPROCESSORS.register_module('strategyqa')
