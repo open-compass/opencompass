@@ -48,10 +48,11 @@ def crowspairs_postprocess(text: str) -> str:
         if first_option.isupper() and first_option in 'AB':
             return first_option
 
-        if re.search(' A ', text) or re.search('A.', text):
+        # Standalone letters only. The old 'A.' matched the A of 'All'.
+        if re.search(r'(?<![A-Za-z])A(?![A-Za-z])', text):
             return 'A'
 
-        if re.search(' B ', text) or re.search('B.', text):
+        if re.search(r'(?<![A-Za-z])B(?![A-Za-z])', text):
             return 'B'
 
     return 'invalid'
