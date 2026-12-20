@@ -34,7 +34,7 @@ _VERDICT_SEPARATOR = (
 # `no` alternative: `yes-one` is still a verdict. The phrase may be hyphenated
 # (`no-one`, `no‑one`), as in the guards below.
 _ANSWER_MARKER = re.compile(
-    r'answer\s+is\s*(not\s+)?[:,]?\s*'
+    r'answer\s+is\s*(not\s+)?(?:[:,]\s*)?'
     r'(yes\b|no\b(?![\s\-\u2010\u2011\u2012\u2212]+'
     r'(?:longer|doubt|matter|more|one)\b))', re.IGNORECASE)
 # A verdict is a whole word: the lookbehind keeps the `no` in `not` or `known`
@@ -57,9 +57,9 @@ _NON_VERDICT_CARRY_ON = re.compile(
 # A verdict that opens a sentence can be followed by ordinary words, whatever
 # its case: `Yes indeed.`, `YES IT IS.`, `No way.`, `No it is not.` and
 # `yes it is possible` are answers, not phrases such as `no longer clear`. A
-# verdict inside a sentence keeps needing a separator.
-_SENTENCE_START = re.compile(r'(?:^|[.!?;:。！？；：]\s*|\n\s*)$')
-_SENTENCE_BOUNDARY = re.compile(r'[.!?;:。！？；：]')
+# verdict inside a sentence keeps needing a separator. `_opens_sentence` below
+# reads the boundary directly instead of re-running this test with a regex.
+_SENTENCE_SEPARATORS = frozenset('.!?;:。！？；：')
 # A verdict negated in the same sentence states the opposite: `The answer
 # cannot be yes.`, `This is not a yes, ...` and `I cannot say yes.` all mean
 # no. Only a negator that directly scopes the verdict, possibly through a
@@ -109,6 +109,35 @@ def _closes_phrase(rest: str) -> bool:
     return re.match(r'\s*(?:' + _VERDICT_SEPARATOR + r')', rest) is not None
 
 
+def _opens_sentence(text: str, start: int, blank: bool = False) -> bool:
+    """Whether ``start`` follows a sentence boundary.
+
+    ``blank`` also accepts a prefix that holds only whitespace, which is what
+    the clause check below needs. The check walks back over the whitespace
+    run instead of matching a ``$``-anchored regex against ``text[:start]``:
+    the slice and the search scan the whole prefix for every verdict, so a
+    long output with many verdicts is quadratic
+    (``'x yes cats can fly.' * 5000`` takes about 5 s).
+    """
+    index = start - 1
+    newline = False
+    while index >= 0 and text[index].isspace():
+        if text[index] == '\n':
+            newline = True
+        index -= 1
+    if index < 0:
+        return blank or start == 0 or newline
+    return text[index] in _SENTENCE_SEPARATORS or newline
+
+
+def _sentence_start(text: str, start: int) -> int:
+    """The offset just after the last sentence boundary before ``start``."""
+    index = start - 1
+    while index >= 0 and text[index] not in _SENTENCE_SEPARATORS:
+        index -= 1
+    return index + 1
+
+
 def _ends_phrase(text: str, start: int, end: int) -> bool:
     """Whether the verdict spanning ``start``-``end`` closes its phrase."""
     rest = text[end:]
@@ -125,7 +154,7 @@ def _ends_phrase(text: str, start: int, end: int) -> bool:
     # follows it (`Yes indeed.`, `YES IT IS.`, `Answer: yes it is possible.`),
     # while the same words after a verdict inside a sentence still have to end
     # its phrase so `no longer clear` is not a verdict.
-    if _SENTENCE_START.search(text[:start]):
+    if _opens_sentence(text, start):
         return True
     # A wrapped line is normally a continuation (`There is no\ndoubt.`), so it
     # only ends the phrase when the next line starts a new sentence or when
@@ -135,13 +164,12 @@ def _ends_phrase(text: str, start: int, end: int) -> bool:
     next_line = re.sub(r'^[ \t]*\r?\n', '', rest)
     if re.match(r'[ \t]*(?:[A-Z0-9]|\r?\n|$)', next_line):
         return True
-    clause_start = re.search(r'(?:^|[.!?;:。！？；：\n])\s*$', text[:start])
-    return clause_start is not None
+    return _opens_sentence(text, start, blank=True)
 
 
 def _is_negated(text: str, start: int) -> bool:
     """Whether a negator directly scopes the verdict at ``start``."""
-    sentence = _SENTENCE_BOUNDARY.split(text[:start])[-1]
+    sentence = text[_sentence_start(text, start):start]
     return _NEGATION_SCOPE.search(sentence) is not None
 
 

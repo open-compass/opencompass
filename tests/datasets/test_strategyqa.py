@@ -326,15 +326,54 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
     def test_a_long_run_of_separators_returns_quickly(self):
         # The negation gap used to split a run of spaces in exponentially many
         # ways: 20 spaces took about 27 s, so one model output could stall the
-        # whole evaluation. Both lengths must now return in milliseconds.
+        # whole evaluation. Both lengths must now return in milliseconds, and
+        # the bounded gap covers commas and newlines too.
         for size in (20, 2000):
-            text = 'not' + ' ' * size + 'sure it is yes.'
+            gaps = (('spaces', ' '), ('commas', ','), ('newlines', '\n'))
+            for label, gap in gaps:
+                text = 'not' + gap * size + 'sure it is yes.'
+                start = time.perf_counter()
+                verdict = strategyqa_pred_postprocess(text)
+                elapsed = time.perf_counter() - start
+                self.assertEqual(verdict, 'yes')
+                message = ('{} x {} took {:.3f} s, so the negation gap is '
+                           'backtracking again').format(label, size, elapsed)
+                self.assertLess(elapsed, 0.5, message)
+
+    def test_a_long_gap_after_the_answer_marker_returns_quickly(self):
+        # `answer\s+is\s*` used to be followed by a second `\s*`, so a long run
+        # of spaces or newlines with no verdict after it split in quadratically
+        # many ways: 32 KB took about 11 s, and 64 KB did not finish within
+        # 15 s. The gap is a single run now, and a comma already splits it.
+        for size in (2000, 32768):
+            for label, text in (
+                ('spaces', 'The answer is' + ' ' * size),
+                ('newlines', 'The answer is' + '\n' * size),
+                ('comma', 'The answer is,' + ' ' * size),
+            ):
+                start = time.perf_counter()
+                verdict = strategyqa_pred_postprocess(text)
+                elapsed = time.perf_counter() - start
+                self.assertEqual(verdict, '')
+                message = ('{} ({} bytes) took {:.3f} s, so the answer marker '
+                           'is backtracking again').format(
+                               label, size, elapsed)
+                self.assertLess(elapsed, 0.5, message)
+
+    def test_a_long_repeated_verdict_text_returns_quickly(self):
+        # Every rejected verdict used to copy the whole prefix and search it
+        # again, so `'x yes cats can fly.' * 5000` (95 KB) took about 5 s. The
+        # sentence check now walks back over the whitespace run, and the
+        # negation check stops at the previous sentence boundary.
+        for size in (1000, 5000):
+            text = 'x yes cats can fly.' * size
             start = time.perf_counter()
             verdict = strategyqa_pred_postprocess(text)
             elapsed = time.perf_counter() - start
-            self.assertEqual(verdict, 'yes')
-            message = ('{} spaces took {:.3f} s, so the negation gap is '
-                       'backtracking again').format(size, elapsed)
+            self.assertEqual(verdict, '')
+            message = ('{} clauses ({} bytes) took {:.3f} s, so the fallback '
+                       'is scanning the whole prefix again').format(
+                           size, len(text), elapsed)
             self.assertLess(elapsed, 0.5, message)
 
     def test_reads_a_negated_verdict_without_the_marker(self):
