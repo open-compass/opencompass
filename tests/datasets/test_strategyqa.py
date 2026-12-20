@@ -188,6 +188,68 @@ class TestStrategyqaPredPostprocess(unittest.TestCase):
         self.assertEqual(
             strategyqa_pred_postprocess('The answer is no longer clear.'), '')
 
+    def test_reads_a_lower_case_verdict_that_opens_a_sentence(self):
+        # The sentence-opening rule does not depend on the case: `Answer: ...`
+        # is not an `answer is` marker, so `Answer: yes it is possible.` has to
+        # be read by the fallback, and main returns `yes` for it.
+        for text, expected in (
+            ('Answer: yes it is possible.', 'yes'),
+            ('Answer: no it is not possible.', 'no'),
+            ('yes it is possible', 'yes'),
+            ('Question: does it fly? Answer: no it does not.', 'no'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_keeps_the_no_phrases_out_when_the_verdict_opens_a_sentence(self):
+        # The phrase guard runs before the sentence-opening rule, so a
+        # lower-case `no` that opens the text is not a verdict either.
+        for text in ('no longer clear', 'No longer clear.', 'no doubt',
+                     'No doubt.', 'no matter', 'No matter.',
+                     'no more than that', 'No more than that.', 'no one knows',
+                     'No one knows.'):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), '')
+
+    def test_reads_a_standalone_no_longer_or_no_more(self):
+        # `No longer.` and `No more.` answer the question with no, as on main,
+        # while the same words inside a phrase still do not.
+        for text, expected in (('No longer.', 'no'), ('No more.', 'no'),
+                               ('no more.', 'no'), ('No longer clear.', ''),
+                               ('No more nonsense.', '')):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
+    def test_treats_a_hyphenated_no_one_like_no_one(self):
+        for text in ('No-one knows.', 'no-one knows', 'There is no-one here.'):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), '')
+
+    def test_reads_no_way_with_and_without_the_marker(self):
+        # `no way.` is a sentence-opening verdict whatever its case, so the
+        # marker form and the bare form agree.
+        for text in ('no way.', 'No way.', 'The answer is no way.'):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), 'no')
+
+    def test_reads_a_negated_verdict_through_a_reporting_verb(self):
+        # A reporting verb between the negator and the verdict keeps the
+        # negation in scope: `I cannot say yes.` states no.
+        for text, expected in (
+            ('I cannot say yes.', 'no'),
+            ("I can't say yes.", 'no'),
+            ('I cannot confirm yes.', 'no'),
+            ('I cannot claim yes.', 'no'),
+            ('I cannot state yes.', 'no'),
+            ('I cannot tell yes.', 'no'),
+            ('The answer is not yes.', 'no'),
+            ('I cannot say no.', 'yes'),
+            ('I can say yes.', 'yes'),
+            ('The answer is not necessarily yes.', 'yes'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(strategyqa_pred_postprocess(text), expected)
+
     def test_reads_a_negated_verdict_without_the_marker(self):
         # `cannot` is not a marker phrase, so the fallback has to read the
         # negation instead of returning the first `yes` it sees.

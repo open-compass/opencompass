@@ -36,27 +36,38 @@ _ANSWER_MARKER = re.compile(
     r'(?!\s+(?:longer|doubt|matter|more|one)\b)', re.IGNORECASE)
 # A verdict is a whole word: the lookbehind keeps the `no` in `not` or `known`
 # out, and the lookahead keeps the `No` in `Not`, `Nothing` or `Yesterday` out
-# even when the sentence-opening rule would accept a capitalised verdict.
+# even when the sentence-opening rule would accept the verdict.
 _VERDICT_WORD = re.compile(r'(?<![A-Za-z])(?i:yes|no)(?![A-Za-z])')
-# `no longer`, `no doubt`, `no matter`, `no more` and `no one` start a longer
-# phrase instead of answering the question. The guard runs before the
-# sentence-opening rule, so `no doubt` and `No doubt.` stay non-verdicts.
-_NON_VERDICT_FOLLOW = re.compile(r'\s+(?:longer|doubt|matter|more|one)\b',
+# `no doubt`, `no matter` and `no one` are idioms that start a longer phrase
+# instead of answering the question. The guard runs before the sentence-opening
+# rule, so `no doubt` and `No doubt.` stay non-verdicts, and the hyphenated
+# `No-one knows.` reads like `No one knows.`.
+_NON_VERDICT_FOLLOW = re.compile(r'(?:\s+|-)(?:doubt|matter|one)\b',
                                  re.IGNORECASE)
-# A capitalised verdict, all caps included, can open a sentence and be followed
-# by ordinary words: `Yes indeed.`, `YES IT IS.`, `No way.` and `No it is not.`
-# are answers, not phrases such as `no longer clear`. A lower-case verdict
-# keeps needing a separator.
+# `no longer ...` and `no more ...` carry the phrase on (`no longer clear`),
+# but `No longer.` and `No more.` on their own are answers, so the guard only
+# holds while the phrase does not end where it starts.
+_NON_VERDICT_CARRY_ON = re.compile(r'(?:\s+|-)(?:longer|more)\b',
+                                   re.IGNORECASE)
+# A verdict that opens a sentence can be followed by ordinary words, whatever
+# its case: `Yes indeed.`, `YES IT IS.`, `No way.`, `No it is not.` and
+# `yes it is possible` are answers, not phrases such as `no longer clear`. A
+# verdict inside a sentence keeps needing a separator.
 _SENTENCE_START = re.compile(r'(?:^|[.!?;:。！？；：]\s*|\n\s*)$')
 # A verdict negated in the same sentence states the opposite: `The answer
-# cannot be yes.` and `This is not a yes, ...` both mean no. Only a negator
-# that directly scopes the verdict counts, so `not necessarily yes` keeps its
-# `yes` reading.
+# cannot be yes.`, `This is not a yes, ...` and `I cannot say yes.` all mean
+# no. Only a negator that directly scopes the verdict, possibly through a
+# reporting verb, counts, so `not necessarily yes` keeps its `yes` reading.
 _SENTENCE_BOUNDARY = re.compile(r'[.!?;:。！？；：]')
 _NEGATION_SCOPE = re.compile(
     r"(?:\b(?:cannot|can't|not|never|isn't|aren't|wasn't|weren't|don't|"
     r"doesn't|didn't|couldn't|wouldn't|shouldn't|won't)\s+"
-    r"(?:(?:be|a|an|the)\s+)*)$", re.IGNORECASE)
+    r"(?:(?:be|a|an|the|say|confirm|claim|state|tell)\s+)*)$", re.IGNORECASE)
+
+
+def _closes_phrase(rest: str) -> bool:
+    """Whether the text starting at ``rest`` ends a verdict's phrase."""
+    return re.match(r'\s*(?:' + _VERDICT_SEPARATOR + r')', rest) is not None
 
 
 def _ends_phrase(text: str, start: int, end: int) -> bool:
@@ -64,13 +75,16 @@ def _ends_phrase(text: str, start: int, end: int) -> bool:
     rest = text[end:]
     if _NON_VERDICT_FOLLOW.match(rest):
         return False
-    if re.match(r'\s*(?:' + _VERDICT_SEPARATOR + r')', rest):
+    carry_on = _NON_VERDICT_CARRY_ON.match(rest)
+    if carry_on and not _closes_phrase(rest[carry_on.end():]):
+        return False
+    if _closes_phrase(rest):
         return True
-    # A capitalised verdict that opens a sentence is an answer even when an
-    # ordinary word follows it (`Yes indeed.`, `YES IT IS.`), while a
-    # lower-case verdict still has to end its phrase so `no longer clear` is
-    # not a verdict.
-    if text[start].isupper() and _SENTENCE_START.search(text[:start]):
+    # A verdict that opens a sentence is an answer even when an ordinary word
+    # follows it (`Yes indeed.`, `YES IT IS.`, `Answer: yes it is possible.`),
+    # while the same words after a verdict inside a sentence still have to end
+    # its phrase so `no longer clear` is not a verdict.
+    if _SENTENCE_START.search(text[:start]):
         return True
     # A wrapped line is normally a continuation (`There is no\ndoubt.`), so it
     # only ends the phrase when the next line starts a new sentence or when
