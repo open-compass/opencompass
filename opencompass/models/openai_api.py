@@ -378,6 +378,9 @@ class OpenAI(BaseAPIModel):
                         # consuming a retry, like `rate_limit_exceeded`.
                         time.sleep(10)
                         continue
+                    if raw_response.status_code in (400, 401, 403):
+                        max_num_retries += 1
+                        break
                     max_num_retries += 1
                     continue
                 response = raw_response.json()
