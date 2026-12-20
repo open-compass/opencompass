@@ -73,11 +73,13 @@ def _closes_phrase(rest: str) -> bool:
 def _ends_phrase(text: str, start: int, end: int) -> bool:
     """Whether the verdict spanning ``start``-``end`` closes its phrase."""
     rest = text[end:]
-    if _NON_VERDICT_FOLLOW.match(rest):
-        return False
-    carry_on = _NON_VERDICT_CARRY_ON.match(rest)
-    if carry_on and not _closes_phrase(rest[carry_on.end():]):
-        return False
+    # The phrases below all start with `no`, so the guards only apply there.
+    if text[start:end].lower() == 'no':
+        if _NON_VERDICT_FOLLOW.match(rest):
+            return False
+        carry_on = _NON_VERDICT_CARRY_ON.match(rest)
+        if carry_on and not _closes_phrase(rest[carry_on.end():]):
+            return False
     if _closes_phrase(rest):
         return True
     # A verdict that opens a sentence is an answer even when an ordinary word
