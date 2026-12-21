@@ -51,6 +51,28 @@ class TestTriviaQAEvaluator(unittest.TestCase):
             with self.subTest(prediction=prediction, answers=answers):
                 self.assertTrue(_correct(prediction, answers))
 
+    def test_answer_has_to_be_whole_words(self):
+        # Found inside another word, the gold answer is not the answer.
+        cases = [
+            ('The answer is Tennessee.', ['Ten']),
+            ('The answer is Barcelona.', ['Bar']),
+            ('The answer is Yorkshire.', ['York']),
+            ('The answer is 1917.', ['17']),
+        ]
+        for prediction, answers in cases:
+            with self.subTest(prediction=prediction, answers=answers):
+                self.assertFalse(_correct(prediction, answers))
+        # Found as whole words in a longer answer, it still counts.
+        cases = [
+            ('The answer is ten.', ['Ten']),
+            ('The answer is FC Barcelona.', ['Barcelona']),
+            ('The answer is New York City.', ['New York']),
+            ('The answer is Ten Downing Street.', ['Ten']),
+        ]
+        for prediction, answers in cases:
+            with self.subTest(prediction=prediction, answers=answers):
+                self.assertTrue(_correct(prediction, answers))
+
     def test_answer_has_to_start_in_the_first_clause(self):
         self.assertTrue(
             _correct('The answer is Paris, the capital of France.',

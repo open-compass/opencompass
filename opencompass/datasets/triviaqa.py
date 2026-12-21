@@ -118,10 +118,17 @@ def _normalize_answer(text: str) -> str:
     return re.sub(r'\s+', ' ', text).strip().lower()
 
 
+def _find_words(text: str, words: str) -> int:
+    """Return where ``words`` first occur in ``text`` as whole words, or -1,
+    so that 'ten' is not found in 'tennessee'."""
+    match = re.search(r'(?<!\w)' + re.escape(words) + r'(?!\w)', text)
+    return match.start() if match else -1
+
+
 @ICL_EVALUATORS.register_module()
 class TriviaQAEvaluator(BaseEvaluator):
-    """Count a prediction as correct when a whole gold answer occurs in it,
-    starting before the prediction's first period or comma.
+    """Count a prediction as correct when a whole gold answer occurs in it as
+    whole words, starting before the prediction's first period or comma.
 
     A gold answer may run past that period or comma, as 'St. Louis' and
     'Washington, D.C.' do.
@@ -137,7 +144,8 @@ class TriviaQAEvaluator(BaseEvaluator):
             prediction = prediction.split('a:')[-1]
             prediction = prediction.split('answer:')[-1]
             prediction = prediction.strip()
-            first_clause = general_postprocess(_join_initials(prediction))
+            first_clause = _normalize_answer(
+                general_postprocess(_join_initials(prediction)))
             processed_predictions.append(
                 (_normalize_answer(prediction), len(first_clause)))
         # Not general_postprocess: it cuts 'U.S.A.' down to 'u', which matches
@@ -151,8 +159,9 @@ class TriviaQAEvaluator(BaseEvaluator):
                                                       processed_answers):
             detail = {'pred': pred, 'answer': cand_ans, 'correct': False}
             # A gold answer that normalizes to an empty string never matches.
-            is_correct = any(cand and 0 <= pred.find(cand) < first_clause_len
-                             for cand in cand_ans)
+            is_correct = any(
+                cand and 0 <= _find_words(pred, cand) < first_clause_len
+                for cand in cand_ans)
             cnt += int(is_correct)
             detail['correct'] = is_correct
             details.append(detail)
