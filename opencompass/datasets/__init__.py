@@ -5,6 +5,7 @@ from .advancedIF import AdvancedIFDataset  # noqa: F401
 from .advancedIF import AdvancedIFPerRubricEvaluator  # noqa: F401
 from .advancedIF import advancedif_per_rubric_postprocess  # noqa: F401
 from .advancedIF import advancedif_rubric_postprocess  # noqa: F401
+from .advancedmathbench import *  # noqa: F401, F403
 from .advglue import *  # noqa: F401, F403
 from .afqmcd import *  # noqa: F401, F403
 from .agieval import *  # noqa: F401, F403
@@ -99,6 +100,9 @@ from .humanevalx import *  # noqa: F401, F403
 from .hungarian_math import *  # noqa: F401, F403
 from .IFBench.ifbench import IFBenchEvaluator  # noqa: F401, F403
 from .IFEval.ifeval import IFEvalDataset, IFEvaluator  # noqa: F401, F403
+from .imo_proofbench_internal import IMOProofBenchInternalDataset  # noqa: F401
+from .imo_proofbench_internal import \
+    IMOProofBenchInternalEvaluator  # noqa: F401
 from .inference_ppl import InferencePPLDataset  # noqa: F401, F403
 from .infinitebench import *  # noqa: F401, F403
 from .internsandbox import *  # noqa: F401, F403

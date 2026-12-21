@@ -69,6 +69,11 @@ DATASETS_MAPPING = {
         "hf_id": None,
         "local": "./data/imo-bench-answerbench.jsonl",
     },
+    "opencompass/IMO-ProofBench-Internal": {
+        "ms_id": None,
+        "hf_id": None,
+        "local": "./data/imo_proofbench_internal/imo_proofbench_num60.jsonl",
+    },
     "opencompass/IFEval": {
         "ms_id": None,
         "hf_id": None,
@@ -538,6 +543,12 @@ DATASETS_MAPPING = {
         "hf_id": "",
         "local": "./data/sumsurvey/sumsurvey.jsonl",
     },
+    "opencompass/AdvancedMathBench": {
+        "ms_id": "",
+        "hf_id": "",
+        "local": "./data/AdvancedMathBench/"
+                 "mathproofbench_proverbench_num245_0928rc1.jsonl",
+    },
     "opencompass/cmo_fib": {
         "ms_id": "",
         "hf_id": "",
@@ -768,6 +779,11 @@ DATASETS_MAPPING = {
 }
 
 DATASETS_URL = {
+    "/imo_proofbench_internal/": {
+        "url":
+        "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/imo_proofbench_internal.zip",
+        "md5": "ec7abdb7a9af1e6e72367ed337509c51",
+    },
     "/MolecularIQ": {
         "url":
         "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/MolecularIQ.zip",
