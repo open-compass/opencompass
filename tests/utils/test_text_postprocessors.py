@@ -17,9 +17,28 @@ class TestTextPostprocessors(unittest.TestCase):
         # A period or comma between two digits belongs to the number.
         cases = [
             ('1,000', '1000'),
-            ('3.62', '362'),
+            ('3.62', '3.62'),
             ('30,000 people, mostly children.', '30000 people'),
-            ('It cost $1.5 million.', 'It cost 15 million'),
+            ('It cost $1.5 million.', 'It cost 1.5 million'),
+            ('1,234,567.5', '1234567.5'),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(tp.general_postprocess(text), expected)
+
+    def test_general_postprocess_keeps_decimal_points_and_signs(self):
+        # Different numbers must not read the same.
+        numbers = ['3.62', '36.2', '362', '-3.62', '1,5', '15']
+        self.assertEqual(len({tp.general_postprocess(n) for n in numbers}),
+                         len(numbers))
+        cases = [
+            ('-3.62', '-3.62'),
+            ('\u22123.62', '-3.62'),
+            ('\u221211.7 \u00b0C', '-11.7 C'),
+            ('(-3)', '-3'),
+            ('well-known', 'wellknown'),
+            ('1990-2000', '19902000'),
+            ('COVID-19', 'COVID19'),
         ]
         for text, expected in cases:
             with self.subTest(text=text):

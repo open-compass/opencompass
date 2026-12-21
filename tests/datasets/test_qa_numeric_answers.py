@@ -29,6 +29,18 @@ class TestSQuAD20NumericAnswers(unittest.TestCase):
             with self.subTest(prediction=prediction, answers=answers):
                 self.assertFalse(_squad_correct(prediction, answers))
 
+    def test_the_same_digits_with_another_point_or_sign_are_wrong(self):
+        cases = [
+            ('362', ['3.62']),
+            ('36.2', ['3.62']),
+            ('-3.62', ['3.62']),
+            ('3.62', ['-3.62']),
+            ('11.7 \u00b0C', ['\u221211.7 \u00b0C']),
+        ]
+        for prediction, answers in cases:
+            with self.subTest(prediction=prediction, answers=answers):
+                self.assertFalse(_squad_correct(prediction, answers))
+
     def test_the_same_number_is_right(self):
         cases = [
             ('3.62', ['3.62']),
@@ -37,6 +49,8 @@ class TestSQuAD20NumericAnswers(unittest.TestCase):
             ('30000', ['30,000']),
             ('1600 mm', ['1,600 mm']),
             ('Paris, France.', ['Paris']),
+            ('-11.7 \u00b0C', ['\u221211.7 \u00b0C']),
+            ('The answer is -40%.', ['-40%']),
         ]
         for prediction, answers in cases:
             with self.subTest(prediction=prediction, answers=answers):
@@ -52,6 +66,8 @@ class TestNQNumericAnswers(unittest.TestCase):
             ('15', ['1,000']),
             ('The answer is 2010.', ['1,000']),
             ('3.9 million', ['3.5 million']),
+            ('The answer is 362.', ['3.62']),
+            ('36.2', ['3.62']),
         ]
         for prediction, answers in cases:
             with self.subTest(prediction=prediction, answers=answers):
