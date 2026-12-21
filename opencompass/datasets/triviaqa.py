@@ -150,6 +150,7 @@ class TriviaQAEvaluator(BaseEvaluator):
         for (pred, first_clause_len), cand_ans in zip(processed_predictions,
                                                       processed_answers):
             detail = {'pred': pred, 'answer': cand_ans, 'correct': False}
+            # A gold answer that normalizes to an empty string never matches.
             is_correct = any(cand and 0 <= pred.find(cand) < first_clause_len
                              for cand in cand_ans)
             cnt += int(is_correct)

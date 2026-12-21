@@ -6,6 +6,10 @@ from opencompass.datasets import (
     LCBProEvaluator,
 )
 
+LCB_PRO_INSTRUCTION = """
+        You are a competitive programmer. You will be given a problem statement, please implement solution in C++. The execution time and memory limit are also stated in the statement so be aware of the complexity of the program. Please wrap the code in ```cpp and ``` so that it is properly formatted.
+        """
+
 lcb_pro_reader_cfg = dict(
     input_columns=[
         'problem',
@@ -20,7 +24,7 @@ lcb_pro_infer_cfg = dict(
             round=[
                 dict(
                     role='HUMAN',
-                    prompt='{problem}'
+                    prompt=LCB_PRO_INSTRUCTION + '{problem}'
                 )
             ]
         )

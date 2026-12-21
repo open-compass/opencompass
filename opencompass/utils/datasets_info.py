@@ -69,6 +69,11 @@ DATASETS_MAPPING = {
         "hf_id": None,
         "local": "./data/imo-bench-answerbench.jsonl",
     },
+    "opencompass/IMO-ProofBench-Internal": {
+        "ms_id": None,
+        "hf_id": None,
+        "local": "./data/imo_proofbench_internal/imo_proofbench_num60.jsonl",
+    },
     "opencompass/IFEval": {
         "ms_id": None,
         "hf_id": None,
@@ -523,10 +528,26 @@ DATASETS_MAPPING = {
         "hf_id": "",
         "local": "./data/rebuttalbench/",
     },
+    "opencompass/FATE-X": {
+        "ms_id": "",
+        "hf_id": "",
+        "local": "./data/fatex/",
+    },
+    "opencompass/FATE-H": {
+        "ms_id": "",
+        "hf_id": "",
+        "local": "./data/fateh/",
+    },
     "opencompass/sumsurvey": {
         "ms_id": "",
         "hf_id": "",
         "local": "./data/sumsurvey/sumsurvey.jsonl",
+    },
+    "opencompass/AdvancedMathBench": {
+        "ms_id": "",
+        "hf_id": "",
+        "local": "./data/AdvancedMathBench/"
+                 "mathproofbench_proverbench_num245_0928rc1.jsonl",
     },
     "opencompass/cmo_fib": {
         "ms_id": "",
@@ -758,6 +779,16 @@ DATASETS_MAPPING = {
 }
 
 DATASETS_URL = {
+    "/imo_proofbench_internal/": {
+        "url":
+        "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/imo_proofbench_internal.zip",
+        "md5": "ec7abdb7a9af1e6e72367ed337509c51",
+    },
+    "/MolecularIQ": {
+        "url":
+        "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/MolecularIQ.zip",
+        "md5": "1e73e90a7231bb19de0604798334b558",
+    },
     "/LogiQA": {
         "url": "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/LogiQA.zip",
         "md5": "98bb4e8bf45a9f84008429110644d37f",
@@ -1149,6 +1180,14 @@ DATASETS_URL = {
     "/rebuttalbench/": {
         "url": "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/rebuttalbench.zip",
         "md5": "f8272c40a5f49d92611c8fe54ed52c4a",
+    },
+    "/fatex/": {
+        "url": "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/fatex.zip",
+        "md5": "66d2b3751baad47ba681ff311ae6b3f7",
+    },
+    "/fateh/": {
+        "url": "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/fateh.zip",
+        "md5": "235fd122bb609f84711239af3e2c595d",
     },
     "/sumsurvey/": {
         "url": "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/sumsurvey.zip",
