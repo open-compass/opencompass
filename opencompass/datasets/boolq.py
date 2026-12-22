@@ -45,6 +45,7 @@ class BoolQDatasetV2(BaseDataset):
 
 @LOAD_DATASET.register_module()
 class BoolQDatasetV3(BaseDataset):
+    """Load BoolQ passages with an optional 'Title -- ' prefix."""
 
     @staticmethod
     def load(path):
@@ -53,8 +54,7 @@ class BoolQDatasetV3(BaseDataset):
         with open(path, 'r') as f:
             for line in f:
                 line = json.loads(line)
-                line['passage'] = ' -- '.join(
-                    line['passage'].split(' -- ')[1:])
+                line['passage'] = line['passage'].split(' -- ', 1)[-1]
                 line['question'] = line['question'][0].upper(
                 ) + line['question'][1:]
                 dataset.append(line)

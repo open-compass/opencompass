@@ -1,12 +1,36 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from datasets import Dataset
 
-from opencompass.datasets.boolq import BoolQDataset
+from opencompass.datasets.boolq import BoolQDataset, BoolQDatasetV3
 
 
 class TestBoolQDataset(unittest.TestCase):
+
+    def test_v3_preserves_passages_without_a_title(self):
+        passages = [
+            'An untitled passage.',
+            'Title -- A passage.',
+            'Title -- First -- second.',
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / 'boolq.jsonl'
+            with path.open('w', encoding='utf-8') as f:
+                for passage in passages:
+                    row = dict(passage=passage, question='is it', label='true')
+                    f.write(json.dumps(row) + '\n')
+            dataset = BoolQDatasetV3.load(str(path))
+
+        self.assertEqual(list(dataset['passage']), [
+            'An untitled passage.',
+            'A passage.',
+            'First -- second.',
+        ])
+        self.assertEqual(list(dataset['question']), ['Is it'] * 3)
 
     @patch('opencompass.datasets.boolq.load_dataset')
     @patch('opencompass.datasets.boolq.get_data_path')
