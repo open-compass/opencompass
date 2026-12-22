@@ -6,7 +6,7 @@ from .icl_base_evaluator import BaseEvaluator
 
 @ICL_EVALUATORS.register_module()
 class EMEvaluator(BaseEvaluator):
-    """Exact match evaluator."""
+    """Exact match evaluator for single strings or lists of valid answers."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -20,6 +20,8 @@ class EMEvaluator(BaseEvaluator):
         predictions = [
             general_postprocess(prediction) for prediction in predictions
         ]
+        references = [[ref] if isinstance(ref, str) else ref
+                      for ref in references]
         processed_answers = [[general_postprocess(j) for j in i]
                              for i in references]
 
