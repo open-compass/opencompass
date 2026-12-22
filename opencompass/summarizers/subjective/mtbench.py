@@ -42,11 +42,14 @@ def post_process_mtbench_single(judgement: str):
 
     xxx[[5]]xxx, and extract the score
     """
-    # The prompt asks for "[[rating]]" (example: "Rating: [[5]]"). Accept the
-    # bare form and markup such as "**Rating:** [[8]]", and score the last
-    # rating, so a rating the judge revised replaces the earlier one.
-    pattern = r'\[\[\s*(\d+(?:\.\d*)?)\s*\]\]'
-    matched_result = re.findall(pattern, judgement)
+    # The prompt asks for "[[rating]]" (example: "Rating: [[5]]"). Score the
+    # last labeled rating, so a rating the judge revised replaces the earlier
+    # one. Without a label, score the last bare "[[N]]", which judges also
+    # write inside a sentence ("I would rate the response as a [[10]].").
+    rating = r'\[\[\s*(\d+(?:\.\d*)?)\s*\]\]'
+    label = r'(?i)(?<![a-z])rating[\s*_`]*:[\s*_`]*'
+    matched_result = (re.findall(label + rating, judgement)
+                      or re.findall(rating, judgement))
     if matched_result:
         score = float(matched_result[-1])
     else:

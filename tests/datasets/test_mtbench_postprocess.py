@@ -12,6 +12,14 @@ CASES = [
     ('Rating: [[ 7.5 ]]', 7.5),
     ('Rating: [[7]]\n\nThe second turn has an error, so I revise my rating.'
      '\nRating: [[4]]', 4.0),
+    # a bracketed number in later text does not replace a labeled rating
+    ('Rating: [[8]]\nExample output uses [[5]].', 8.0),
+    ('_Rating:_ [[8]]\nExample output uses [[5]].', 8.0),
+    ('**Rating**: [[8]]\nExample output uses [[5]].', 8.0),
+    ('Rating: [[7]]\nI revise it.\nFinal rating: [[4]]\nSee [[9]].', 4.0),
+    # without a label, a rating inside a sentence is still read
+    ("Therefore, I would rate the assistant's response as a [[10]].", 10.0),
+    ('Therefore, the rating is: [[2]].', 2.0),
     ('The answer does not follow the format.', None),
 ]
 
