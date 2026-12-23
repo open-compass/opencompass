@@ -2,7 +2,6 @@ import inspect
 import os
 from typing import Any, Callable, Dict, List, Optional
 
-import mmengine
 from datasets import Dataset
 
 from opencompass.openicl.icl_evaluator import BaseEvaluator
@@ -214,7 +213,8 @@ class CascadeEvaluator(BaseEvaluator):
                 self.logger.info(
                     f'Loading existing LLM evaluation results from '
                     f'{llm_results_path}')
-                llm_results = mmengine.load(llm_results_path)
+                from opencompass.utils.prediction import load_predictions
+                llm_results = load_predictions(llm_results_path, view='legacy')
 
                 # Extract details from loaded results
                 if llm_results.get('details', []):

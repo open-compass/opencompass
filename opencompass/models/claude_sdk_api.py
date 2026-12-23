@@ -8,6 +8,7 @@ from opencompass.registry import MODELS
 from opencompass.utils import PromptList
 
 from .base_api import BaseAPIModel
+from .openai_api import _client_timing, _response_to_dict
 
 PromptType = Union[PromptList, List[Dict], str]
 
@@ -247,22 +248,157 @@ class ClaudeSDK(BaseAPIModel):
                 ))
         return results
 
+    def generate_results(self,
+                         inputs: List[PromptType],
+                         max_out_len: int = 512,
+                         **kwargs) -> List:
+        if len(inputs) == 1:
+            return [self._generate_result(inputs[0], max_out_len)]
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            return list(
+                tqdm(
+                    executor.map(self._generate_result, inputs,
+                                 [max_out_len] * len(inputs)),
+                    total=len(inputs),
+                    desc='Inferencing',
+                ))
+
     def _generate(
         self,
         input: PromptType,
         max_out_len: int = 512,
     ) -> str:
-        """Generate results given an input.
+        """Generate one output (legacy str interface)."""
+        result = self._generate_result(input, max_out_len)
+        if result.error is not None:
+            from opencompass.utils.prediction import GenerationError
+            raise GenerationError.from_error_dict(result.error)
+        return result.to_legacy_text(self.think_tag)
 
-        Args:
-            inputs (PromptType): A string or PromptDict.
-                The PromptDict should be organized in OpenCompass'
-                API format.
-            max_out_len (int): The maximum length of the output.
+    @classmethod
+    def _extract_response_parts(cls, responses):
+        """Return (reasoning_text, content_text) separately."""
+        thinking_chunks = []
+        text_chunks = []
+        content = cls._block_attr(responses, 'content') or []
+        for block in content:
+            block_type = cls._block_attr(block, 'type')
+            if block_type == 'thinking':
+                thinking = cls._block_attr(block, 'thinking')
+                if thinking:
+                    thinking_chunks.append(thinking)
+            elif block_type == 'text':
+                text = cls._block_attr(block, 'text')
+                if text:
+                    text_chunks.append(text)
+        if thinking_chunks or text_chunks:
+            return ''.join(thinking_chunks), ''.join(text_chunks)
+        # backward compatibility: fall back to first content block
+        if content:
+            first = content[0]
+            return (cls._block_attr(first, 'thinking')
+                    or '', cls._block_attr(first, 'text') or '')
+        return '', ''
 
-        Returns:
-            str: The generated string.
-        """
+    @classmethod
+    def _extract_stream_parts(cls, responses, timing_probe=None):
+        """Accumulate thinking/text deltas plus usage/stop_reason/id."""
+        import time as _time
+
+        thinking_chunks = []
+        text_chunks = []
+        usage = {
+            'input_tokens': None,
+            'output_tokens': None,
+            'reasoning_tokens': None,
+            'content_tokens': None,
+            'cached_input_tokens': None,
+        }
+        stop_reason = None
+        response_id = None
+        start_time = _time.perf_counter()
+
+        for event in responses:
+            event_type = cls._block_attr(event, 'type')
+            if event_type == 'message_start':
+                message = cls._block_attr(event, 'message')
+                response_id = cls._block_attr(message, 'id')
+                msg_usage = cls._block_attr(message, 'usage')
+                if msg_usage is not None:
+                    input_tokens = cls._block_attr(msg_usage, 'input_tokens')
+                    cache_creation = cls._block_attr(
+                        msg_usage, 'cache_creation_input_tokens') or 0
+                    cache_read = cls._block_attr(msg_usage,
+                                                 'cache_read_input_tokens')
+                    if input_tokens is not None:
+                        usage['input_tokens'] = input_tokens + \
+                            cache_creation + (cache_read or 0)
+                    usage['cached_input_tokens'] = cache_read
+                    out = cls._block_attr(msg_usage, 'output_tokens')
+                    if out is not None:
+                        usage['output_tokens'] = out
+                continue
+            if event_type == 'message_delta':
+                delta = cls._block_attr(event, 'delta') or {}
+                sr = cls._block_attr(delta, 'stop_reason')
+                if sr is not None:
+                    stop_reason = sr
+                msg_usage = cls._block_attr(event, 'usage')
+                if msg_usage is not None:
+                    out = cls._block_attr(msg_usage, 'output_tokens')
+                    if out is not None:
+                        usage['output_tokens'] = out
+                    input_tokens = cls._block_attr(msg_usage, 'input_tokens')
+                    if input_tokens is not None and usage[
+                            'input_tokens'] is None:
+                        usage['input_tokens'] = input_tokens
+                continue
+            if event_type in ('content_block_delta', 'content_block_start'):
+                delta = cls._block_attr(event, 'delta')
+                if delta is None:
+                    delta = cls._block_attr(event, 'content_block')
+                thinking = cls._block_attr(delta, 'thinking')
+                text = cls._block_attr(delta, 'text')
+                if thinking:
+                    if (timing_probe is not None
+                            and 'ttft_ms' not in timing_probe):
+                        timing_probe['ttft_ms'] = (_time.perf_counter() -
+                                                   start_time) * 1000
+                    thinking_chunks.append(thinking)
+                if text:
+                    if (timing_probe is not None
+                            and 'ttft_ms' not in timing_probe):
+                        timing_probe['ttft_ms'] = (_time.perf_counter() -
+                                                   start_time) * 1000
+                    text_chunks.append(text)
+                continue
+            # dict-style legacy event format
+            if isinstance(event, dict):
+                delta = event.get('delta') or {}
+                text = delta.get('text') if isinstance(delta, dict) else None
+                thinking = (delta.get('thinking')
+                            if isinstance(delta, dict) else None)
+                if thinking:
+                    thinking_chunks.append(thinking)
+                if text:
+                    text_chunks.append(text)
+
+        return (''.join(thinking_chunks), ''.join(text_chunks), usage,
+                stop_reason, response_id)
+
+    def _generate_result(
+        self,
+        input: PromptType,
+        max_out_len: int = 512,
+    ):
+        import time
+
+        from opencompass.utils.prediction import (GenerationResult,
+                                                  build_error_dict,
+                                                  classify_exception,
+                                                  is_retryable_error,
+                                                  normalize_finish_reason)
+
         assert isinstance(input, (str, list, PromptList))
 
         if isinstance(input, str):
@@ -271,9 +407,22 @@ class ClaudeSDK(BaseAPIModel):
         else:
             messages, system_prompts = self._convert_prompt_list(input)
 
-        num_retries = 0
-        while num_retries < self.retry:
+        attempts = 0
+        wall_start = time.perf_counter()
+        last_exc = None
+        last_status = None
+        last_error_type = None
+        last_message = None
+        last_body = None
+        latency_ms = None
+        queue_ms = None
+
+        while attempts < max(1, self.retry):
+            attempts += 1
+            queue_start = time.perf_counter()
             self.acquire()
+            queue_ms = (time.perf_counter() - queue_start) * 1000
+            t0 = time.perf_counter()
             try:
                 api_params = {
                     'model': self.model,
@@ -293,15 +442,121 @@ class ClaudeSDK(BaseAPIModel):
                     api_params.update(self.claude_extra_kwargs)
 
                 responses = self.anthropic.messages.create(**api_params)
+                latency_ms = (time.perf_counter() - t0) * 1000
+                ttft_ms = None
 
                 if api_params.get('stream'):
-                    return self._parse_stream_response(responses,
-                                                       self.think_tag)
-                return self._parse_response(responses, self.think_tag)
+                    timing_probe = {}
+                    (reasoning, content, usage, stop_raw,
+                     response_id) = self._extract_stream_parts(
+                         responses, timing_probe)
+                    ttft_ms = timing_probe.get('ttft_ms')
+                    raw_response = {
+                        'id':
+                        response_id,
+                        'model':
+                        self.model,
+                        'content': ([{
+                            'type': 'thinking',
+                            'thinking': reasoning
+                        }] if reasoning else []) + ([{
+                            'type': 'text',
+                            'text': content
+                        }] if content else []),
+                        'usage':
+                        usage,
+                        'stop_reason':
+                        stop_raw,
+                    }
+                else:
+                    reasoning, content = self._extract_response_parts(
+                        responses)
+                    stop_raw = self._block_attr(responses, 'stop_reason')
+                    response_id = self._block_attr(responses, 'id')
+                    usage_obj = self._block_attr(responses, 'usage')
+                    usage = {
+                        'input_tokens': None,
+                        'output_tokens': None,
+                        'reasoning_tokens': None,
+                        'content_tokens': None,
+                        'cached_input_tokens': None,
+                    }
+                    if usage_obj is not None:
+                        input_tokens = self._block_attr(
+                            usage_obj, 'input_tokens')
+                        cache_creation = self._block_attr(
+                            usage_obj, 'cache_creation_input_tokens') or 0
+                        cache_read = self._block_attr(
+                            usage_obj, 'cache_read_input_tokens')
+                        if input_tokens is not None:
+                            usage['input_tokens'] = input_tokens + \
+                                cache_creation + (cache_read or 0)
+                        usage['cached_input_tokens'] = cache_read
+                        usage['output_tokens'] = self._block_attr(
+                            usage_obj, 'output_tokens')
+                    raw_response = _response_to_dict(responses)
+
+                if usage.get('output_tokens') is not None:
+                    reasoning_tokens = usage.get('reasoning_tokens')
+                    usage['content_tokens'] = (usage['output_tokens'] -
+                                               reasoning_tokens
+                                               if reasoning_tokens is not None
+                                               else usage['output_tokens'])
+                if all(usage[k] is None for k in usage):
+                    usage = None
+
+                return GenerationResult(
+                    content=content,
+                    reasoning=reasoning,
+                    finish_reason=normalize_finish_reason(
+                        'anthropic_messages', stop_raw),
+                    finish_reason_raw=stop_raw,
+                    usage=usage,
+                    request_id=response_id,
+                    timing={
+                        'latency_ms':
+                        round(latency_ms, 2),
+                        'ttft_ms':
+                        (round(ttft_ms, 2) if ttft_ms is not None else None),
+                        'wall_ms':
+                        round((time.perf_counter() - wall_start) * 1000, 2),
+                        'queue_ms':
+                        round(queue_ms, 2),
+                        'attempts':
+                        attempts,
+                    },
+                    raw_response=raw_response,
+                    provider='anthropic_messages',
+                    api_style='sdk',
+                )
             except Exception as e:
+                last_exc = e
+                last_status = getattr(e, 'status_code', last_status)
+                last_message = str(e)
+                last_error_type = classify_exception(e,
+                                                     status_code=last_status,
+                                                     message=last_message)
+                last_body = getattr(getattr(e, 'response', None), 'text', None)
                 self.logger.error(e)
+                if not is_retryable_error(last_error_type):
+                    break
             finally:
                 self.release()
-            num_retries += 1
-        raise RuntimeError('Calling Claude API failed after retrying for '
-                           f'{self.retry} times. Check the logs for details.')
+
+        wall_ms = (time.perf_counter() - wall_start) * 1000
+        error = build_error_dict(
+            last_exc,
+            error_type=last_error_type or 'unknown',
+            message=last_message
+            or (str(last_exc) if last_exc is not None else
+                'Calling Claude API failed after retrying'),
+            status_code=last_status,
+            attempts=attempts,
+            raw_body=last_body,
+        )
+        return GenerationResult(
+            error=error,
+            provider='anthropic_messages',
+            api_style='sdk',
+            timing=_client_timing(latency_ms, queue_ms, wall_ms, attempts),
+        )

@@ -7,7 +7,8 @@ from opencompass.registry import MODELS
 from opencompass.utils.prompt import PromptList
 
 from .openai_api import (OAI_REASONING_MODEL_LIST, OPENAISDK_API_BASE,
-                         OpenAISDK, PromptType, _extract_reasoning_content)
+                         OpenAISDK, PromptType, _extract_reasoning_content,
+                         _get_field)
 
 
 @MODELS.register_module()
@@ -90,22 +91,39 @@ class OpenAISDKStreaming(OpenAISDK):
         input: PromptType,
         max_out_len: int,
         temperature: float,
-        # timeout: int = 3600,  # Set timeout to 1 hour
     ) -> str:
-        """Generate results with streaming support.
+        """Generate one output (legacy str interface)."""
+        result = self._generate_result(input, max_out_len, temperature)
+        if result.error is not None:
+            from opencompass.utils.prediction import GenerationError
+            raise GenerationError.from_error_dict(result.error)
+        return result.to_legacy_text(self.think_tag)
 
-        Args:
-            input (PromptType): A string or PromptDict.
-            max_out_len (int): The maximum length of the output.
-            temperature (float): What sampling temperature to use.
-            timeout (int, optional): Timeout in seconds for the API call.
+    def _generate_result(
+        self,
+        input: PromptType,
+        max_out_len: int,
+        temperature: float,
+    ):
+        """Stream one request and return a structured ``GenerationResult``.
 
-        Returns:
-            str: The generated string (complete response when streaming).
+        The v2 inference path calls ``generate_results`` which dispatches
+        here, so streaming has to be implemented at this level as well
+        (the legacy ``_generate`` override alone is not enough).
         """
-        import threading
+        if not self.stream:
+            return super()._generate_result(input, max_out_len, temperature)
 
         from openai import APIStatusError, BadRequestError
+
+        from opencompass.utils.prediction import (GenerationResult,
+                                                  build_error_dict,
+                                                  classify_exception,
+                                                  is_retryable_error,
+                                                  normalize_finish_reason)
+
+        from .openai_api import (_client_timing, _extract_chat_usage,
+                                 _response_to_dict)
 
         assert isinstance(input, (str, list, PromptList))
 
@@ -114,8 +132,18 @@ class OpenAISDKStreaming(OpenAISDK):
             self.get_token_len)
         messages = self._messages_to_chat_completions(messages)
 
-        num_retries = 0
-        while num_retries < self.retry:
+        attempts = 0
+        wall_start = time.perf_counter()
+        last_exc = None
+        last_status = None
+        last_body = None
+        last_error_type = None
+        last_message = None
+        latency_ms = None
+        queue_ms = None
+
+        while attempts < max(1, self.retry):
+            attempts += 1
             if any(model in self.path for model in OAI_REASONING_MODEL_LIST):
                 self.logger.warning(
                     f"'max_token' is unsupported for model {self.path}")
@@ -127,7 +155,7 @@ class OpenAISDKStreaming(OpenAISDK):
                     n=1,
                     messages=messages,
                     extra_body=self.extra_body,
-                    stream=self.stream,  # Enable streaming
+                    stream=True,
                 )
             else:
                 query_data = dict(
@@ -138,62 +166,226 @@ class OpenAISDKStreaming(OpenAISDK):
                     if self.temperature is not None else temperature,
                     messages=messages,
                     extra_body=self.extra_body,
-                    stream=self.stream,  # Enable streaming
+                    stream=True,
                 )
 
             if self.openai_extra_kwargs:
                 query_data.update(self.openai_extra_kwargs)
+            if 'stream_options' not in query_data:
+                query_data['stream_options'] = {'include_usage': True}
 
+            queue_start = time.perf_counter()
             self.acquire()
+            queue_ms = (time.perf_counter() - queue_start) * 1000
+            t0 = time.perf_counter()
+            stream = None
             try:
                 if self.verbose:
-                    thread_id = threading.get_ident()
                     self.logger.info(
-                        f'[Thread {thread_id}] Start calling OpenAI API '
-                        f'with streaming enabled')
-
-                if self.stream:
-                    # Handle streaming response with shorter timeout
+                        'Start calling OpenAI API with streaming enabled')
+                try:
                     stream = self.openai_client.chat.completions.create(
                         **query_data, timeout=self.timeout)
+                except BadRequestError as e:
+                    # Some OpenAI-compatible servers do not support
+                    # stream_options; retry once without it.
+                    if 'stream_options' in query_data and \
+                            'stream_options' in str(e):
+                        query_data.pop('stream_options', None)
+                        stream = self.openai_client.chat.completions.create(
+                            **query_data, timeout=self.timeout)
+                    else:
+                        raise
 
-                    result = self._handle_stream_response(
-                        stream, thread_id if self.verbose else None)
+                content_chunks = []
+                reasoning_chunks = []
+                finish_raw = None
+                refusal = False
+                usage_obj = None
+                request_id = None
+                chunk_count = 0
+                first_token_time = None
+                stream_start = time.time()
+                try:
+                    for chunk in stream:
+                        chunk_count += 1
+                        if request_id is None:
+                            request_id = _get_field(chunk, 'id')
+                        chunk_usage = _get_field(chunk, 'usage')
+                        if chunk_usage is not None:
+                            usage_obj = chunk_usage
+                        current_time = time.time()
+                        if current_time - stream_start > self.timeout:
+                            self.logger.warning(
+                                f'Streaming timeout after '
+                                f'{current_time - stream_start:.1f}s, '
+                                f'chunks processed: {chunk_count}')
+                            break
+                        choices = _get_field(chunk, 'choices') or []
+                        if not choices:
+                            continue
+                        choice = choices[0]
+                        delta = _get_field(choice, 'delta')
+                        chunk_reasoning = _extract_reasoning_content(delta)
+                        if chunk_reasoning:
+                            if first_token_time is None:
+                                first_token_time = time.perf_counter()
+                            reasoning_chunks.append(chunk_reasoning)
+                            if self.verbose:
+                                print(chunk_reasoning, end='', flush=True)
+                        chunk_content = _get_field(delta, 'content')
+                        if isinstance(chunk_content, str) and chunk_content:
+                            if first_token_time is None:
+                                first_token_time = time.perf_counter()
+                            content_chunks.append(chunk_content)
+                            if self.verbose:
+                                print(chunk_content, end='', flush=True)
+                        if _get_field(delta, 'refusal'):
+                            refusal = True
+                        fr = _get_field(choice, 'finish_reason')
+                        if fr is not None:
+                            finish_raw = fr
+                finally:
+                    try:
+                        if stream is not None and hasattr(stream, 'close'):
+                            stream.close()
+                    except Exception:
+                        pass
 
-                    return result
-                else:
-                    # Fallback to non-streaming (use parent method)
-                    return super()._generate(input, max_out_len, temperature,
-                                             self.timeout)
+                latency_ms = (time.perf_counter() - t0) * 1000
+                wall_ms = (time.perf_counter() - wall_start) * 1000
+                if self.verbose:
+                    print()
+
+                if self.finish_reason_confirm and finish_raw is None:
+                    raise RuntimeError(
+                        'Streaming ended without finish_reason (truncated).')
+
+                content = ''.join(content_chunks)
+                reasoning = ''.join(reasoning_chunks)
+                finish_norm = normalize_finish_reason('openai_chat',
+                                                      finish_raw)
+                if refusal:
+                    finish_norm = 'refusal'
+                usage_block = _extract_chat_usage(usage_obj)
+                raw_cost = (_get_field(usage_obj, 'cost')
+                            if usage_obj is not None else None)
+                ttft_ms = ((first_token_time - t0) *
+                           1000 if first_token_time is not None else None)
+                timing = _client_timing(latency_ms, queue_ms, wall_ms,
+                                        attempts)
+                timing['ttft_ms'] = (round(ttft_ms, 2)
+                                     if ttft_ms is not None else None)
+                raw_response = {
+                    'id':
+                    request_id,
+                    'model':
+                    self.path,
+                    'stream':
+                    True,
+                    'chunk_count':
+                    chunk_count,
+                    'choices': [{
+                        'index': 0,
+                        'message': {
+                            'role': 'assistant',
+                            'content': content,
+                            'reasoning_content': reasoning,
+                        },
+                        'finish_reason': finish_raw,
+                    }],
+                    'usage':
+                    _response_to_dict(usage_obj),
+                }
+                common = dict(
+                    finish_reason=finish_norm,
+                    finish_reason_raw=finish_raw,
+                    usage=usage_block,
+                    request_id=request_id,
+                    timing=timing,
+                    raw_cost=raw_cost,
+                    raw_response=raw_response,
+                    provider='openai_chat',
+                    api_style='sdk',
+                )
+
+                if not content and not reasoning:
+                    if finish_raw in ('stop', 'content_filter'):
+                        return GenerationResult(content='', **common)
+                    last_error_type = 'empty_response'
+                    last_message = 'Empty response from API'
+                    last_exc = RuntimeError(last_message)
+                    self.logger.error(
+                        'Failed to extract content from the streamed '
+                        'response. finish_reason=%s', finish_raw)
+                    continue
+
+                return GenerationResult(content=content,
+                                        reasoning=reasoning,
+                                        **common)
 
             except (BadRequestError, APIStatusError) as e:
-                status_code = e.status_code
+                status_code = getattr(e, 'status_code', None)
+                last_exc = e
+                last_status = status_code
+                last_message = str(e)
+                last_body = getattr(getattr(e, 'response', None), 'text', None)
                 if (status_code is not None
                         and status_code in self.status_code_mappings):
                     error_message = self.status_code_mappings[status_code]
                     self.logger.error(
                         f'error occurs at {self.openai_api_base}')
-                    self.logger.info(f'Status Code: {status_code}, \n'
-                                     f'Original Error Message: {e}, \n'
-                                     f'Return Message: {error_message} ')
-                    return error_message
-                else:
-                    self.logger.error(
-                        f'error occurs at {self.openai_api_base}')
-                    self.logger.error(e)
+                    return GenerationResult(
+                        content=error_message,
+                        finish_reason='content_filter',
+                        finish_reason_raw=str(status_code),
+                        request_id=None,
+                        timing=_client_timing(
+                            latency_ms, queue_ms,
+                            (time.perf_counter() - wall_start) * 1000,
+                            attempts),
+                        provider='openai_chat',
+                        api_style='sdk',
+                        extra={'mapped_status_code': status_code},
+                    )
+                last_error_type = classify_exception(e,
+                                                     status_code=status_code,
+                                                     message=str(e))
+                self.logger.error(f'error occurs at {self.openai_api_base}')
+                self.logger.error(e)
+                if not is_retryable_error(last_error_type):
+                    break
             except Exception as e:
-                thread_id = threading.get_ident()
-                self.logger.error(f'[Thread {thread_id}] error occurs at '
-                                  f'{self.openai_api_base}: {e}')
-                import traceback
-                self.logger.error(f'[Thread {thread_id}] Traceback: '
-                                  f'{traceback.format_exc()}')
+                last_exc = e
+                last_status = getattr(e, 'status_code', last_status)
+                last_message = str(e)
+                last_error_type = classify_exception(e,
+                                                     status_code=last_status,
+                                                     message=last_message)
+                self.logger.error(f'error occurs at {self.openai_api_base}')
+                self.logger.error(e)
+                if not is_retryable_error(last_error_type):
+                    break
             finally:
                 self.release()
-            num_retries += 1
 
-        raise RuntimeError('Calling OpenAI API failed after retrying for '
-                           f'{self.retry} times. Check the logs for details.')
+        wall_ms = (time.perf_counter() - wall_start) * 1000
+        error = build_error_dict(
+            last_exc,
+            error_type=last_error_type or 'unknown',
+            message=last_message
+            or (str(last_exc) if last_exc is not None else
+                'Calling OpenAI API failed after retrying'),
+            status_code=last_status,
+            attempts=attempts,
+            raw_body=last_body,
+        )
+        return GenerationResult(
+            error=error,
+            provider='openai_chat',
+            api_style='sdk',
+            timing=_client_timing(latency_ms, queue_ms, wall_ms, attempts),
+        )
 
     def _handle_stream_response(self, response_stream, thread_id=None) -> str:
         """Handle streaming response and collect all chunks into final

@@ -8,7 +8,7 @@ from opencompass.registry import MODELS
 from opencompass.utils.prompt import PromptList
 
 from .openai_api import (OAI_REASONING_MODEL_LIST, OPENAISDK_API_BASE, OpenAI,
-                         set_proxy_cfg)
+                         _client_timing, _response_to_dict, set_proxy_cfg)
 
 PromptType = Union[PromptList, str, List[Dict[str, Any]]]
 RESPONSE_ROLE = {'system', 'user', 'assistant', 'developer'}
@@ -138,14 +138,115 @@ class OpenAISDKResponse(OpenAI):
                             api_key=current_key,
                             http_client=http_client)
 
+    def generate_results(self,
+                         inputs: List[PromptType],
+                         max_out_len: int = 512,
+                         temperature: float = 0.7,
+                         **kwargs) -> List:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from tqdm import tqdm
+
+        if self.temperature is not None:
+            temperature = self.temperature
+        if len(inputs) == 1:
+            return [self._generate_result(inputs[0], max_out_len, temperature)]
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            return list(
+                tqdm(
+                    executor.map(
+                        self._generate_result,
+                        inputs,
+                        [max_out_len] * len(inputs),
+                        [temperature] * len(inputs),
+                    ),
+                    total=len(inputs),
+                    desc='Inferencing',
+                ))
+
     def _generate(
         self,
         input: PromptType,
         max_out_len: int,
         temperature: float,
     ) -> str:
-        """Generate one output with the OpenAI Responses API."""
+        result = self._generate_result(input, max_out_len, temperature)
+        if result.error is not None:
+            from opencompass.utils.prediction import GenerationError
+            raise GenerationError.from_error_dict(result.error)
+        return result.to_legacy_text(self.think_tag)
+
+    @staticmethod
+    def _extract_response_usage(usage: Any) -> Optional[dict]:
+        if usage is None:
+            return None
+        input_tokens = OpenAISDKResponse._get_value(usage, 'input_tokens')
+        output_tokens = OpenAISDKResponse._get_value(usage, 'output_tokens')
+        if input_tokens is None and output_tokens is None:
+            return None
+        out_details = OpenAISDKResponse._get_value(usage,
+                                                   'output_tokens_details')
+        reasoning = OpenAISDKResponse._get_value(
+            out_details,
+            'reasoning_tokens') if out_details is not None else None
+        in_details = OpenAISDKResponse._get_value(usage,
+                                                  'input_tokens_details')
+        cached = OpenAISDKResponse._get_value(
+            in_details, 'cached_tokens') if in_details is not None else None
+        content = None
+        if output_tokens is not None:
+            content = (output_tokens -
+                       reasoning if reasoning is not None else output_tokens)
+        return {
+            'input_tokens': input_tokens,
+            'output_tokens': output_tokens,
+            'reasoning_tokens': reasoning,
+            'content_tokens': content,
+            'cached_input_tokens': cached,
+        }
+
+    def _extract_response_parts(self, response: Any):
+        """Return (reasoning_text, message_text) separately."""
+        reasoning_text, message_text = self._extract_output_items(response)
+        output_text = self._get_value(response, 'output_text')
+        if not message_text and isinstance(output_text, str):
+            message_text = output_text
+        return reasoning_text, message_text
+
+    def _has_output_item_type(self, response: Any, item_type: str) -> bool:
+        output = self._get_value(response, 'output', []) or []
+        for item in output:
+            if self._get_value(item, 'type') == item_type:
+                return True
+        return False
+
+    def _has_refusal(self, response: Any) -> bool:
+        output = self._get_value(response, 'output', []) or []
+        for item in output:
+            content = self._get_value(item, 'content', []) or []
+            if isinstance(content, list):
+                for part in content:
+                    if self._get_value(part, 'type') == 'refusal':
+                        return True
+            if self._get_value(item, 'type') == 'refusal':
+                return True
+        return False
+
+    def _generate_result(
+        self,
+        input: PromptType,
+        max_out_len: int,
+        temperature: float,
+    ):
+        import time
+
         from openai import APIStatusError, BadRequestError
+
+        from opencompass.utils.prediction import (GenerationResult,
+                                                  build_error_dict,
+                                                  classify_exception,
+                                                  is_retryable_error,
+                                                  normalize_finish_reason)
 
         assert isinstance(input, (str, list, PromptList))
 
@@ -156,9 +257,23 @@ class OpenAISDKResponse(OpenAI):
         query_data = self._build_query_data(messages, max_out_len,
                                             self.temperature)
 
-        num_retries = 0
-        while num_retries < self.retry:
+        attempts = 0
+        wall_start = time.perf_counter()
+        last_exc = None
+        last_status = None
+        last_body = None
+        last_error_type = None
+        last_message = None
+        latency_ms = None
+        queue_ms = None
+        ttft_ms = None
+
+        while attempts < max(1, self.retry):
+            attempts += 1
+            queue_start = time.perf_counter()
             self.acquire()
+            queue_ms = (time.perf_counter() - queue_start) * 1000
+            t0 = time.perf_counter()
             try:
                 if self.verbose:
                     self.logger.info('Start calling OpenAI Responses API')
@@ -172,43 +287,109 @@ class OpenAISDKResponse(OpenAI):
                         self.logger.info(response)
                     except Exception:
                         pass
-                if self.stream:
-                    text, response = self._extract_stream_response(response)
-                else:
-                    text = self._extract_response_text(response)
 
-                if text:
-                    return text
+                if self.stream:
+                    timing_probe = {}
+                    reasoning_text, message_text, final_response = (
+                        self._extract_stream_parts(response, timing_probe))
+                    latency_ms = (time.perf_counter() - t0) * 1000
+                    ttft_ms = timing_probe.get('ttft_ms')
+                    if final_response is not None:
+                        response = final_response
+                    text_present = bool(reasoning_text or message_text)
+                    response_for_meta = response
+                else:
+                    reasoning_text, message_text = (
+                        self._extract_response_parts(response))
+                    latency_ms = (time.perf_counter() - t0) * 1000
+                    text_present = bool(reasoning_text or message_text)
+                    response_for_meta = response
+
+                usage_block = self._extract_response_usage(
+                    self._get_value(response_for_meta, 'usage'))
+                request_id = self._get_value(response_for_meta, 'id')
 
                 incomplete_reason = self._get_nested_value(
-                    response, 'incomplete_details', 'reason')
+                    response_for_meta, 'incomplete_details', 'reason')
+                status = self._get_value(response_for_meta, 'status')
+                if incomplete_reason is not None:
+                    finish_raw = incomplete_reason
+                elif status is not None:
+                    finish_raw = status
+                else:
+                    finish_raw = None
+                finish_norm = normalize_finish_reason('openai_responses',
+                                                      finish_raw)
+                if self._has_refusal(response_for_meta):
+                    finish_norm = 'refusal'
+                elif finish_norm is None and self._has_output_item_type(
+                        response_for_meta, 'function_call'):
+                    finish_norm = 'tool_call'
+
+                common = dict(
+                    finish_reason=finish_norm,
+                    finish_reason_raw=finish_raw,
+                    usage=usage_block,
+                    request_id=request_id,
+                    timing={
+                        'latency_ms':
+                        round(latency_ms, 2),
+                        'ttft_ms':
+                        (round(ttft_ms, 2) if ttft_ms is not None else None),
+                        'wall_ms':
+                        round((time.perf_counter() - wall_start) * 1000, 2),
+                        'queue_ms':
+                        round(queue_ms, 2),
+                        'attempts':
+                        attempts,
+                    },
+                    raw_response=dict(
+                        _response_to_dict(response_for_meta) or {}),
+                    provider='openai_responses',
+                    api_style='sdk',
+                )
+
+                if text_present:
+                    return GenerationResult(content=message_text,
+                                            reasoning=reasoning_text,
+                                            **common)
+
                 if incomplete_reason == 'content_filter':
                     self.logger.info('Response is filtered by content_filter.')
-                    return ''
+                    return GenerationResult(content='', **common)
 
-                error = self._get_value(response, 'error')
+                error = self._get_value(response_for_meta, 'error')
                 if error:
                     self.logger.error('Responses API returned error: %s',
                                       error)
-                    num_retries += 1
+                    last_error_type = classify_exception(RuntimeError(
+                        str(error)),
+                                                         message=str(error))
+                    last_message = str(error)
+                    last_exc = RuntimeError(str(error))
                     continue
 
-                status = self._get_value(response, 'status')
                 if status == 'completed':
                     self.logger.info(
                         'Server does not return any content and response '
                         'status is <completed>, the input query is: %s',
                         query_data)
-                    return ''
+                    return GenerationResult(content='', **common)
 
                 self.logger.error(
                     'Failed to extract content from the response. Please '
                     'check the API response for detail information. API '
-                    'response: %s', response)
-                num_retries += 1
+                    'response: %s', response_for_meta)
+                last_error_type = 'empty_response'
+                last_message = 'Empty response from Responses API'
+                last_exc = RuntimeError(last_message)
                 continue
             except (BadRequestError, APIStatusError) as e:
                 status_code = getattr(e, 'status_code', None)
+                last_exc = e
+                last_status = status_code
+                last_message = str(e)
+                last_body = getattr(getattr(e, 'response', None), 'text', None)
                 if (status_code is not None
                         and status_code in self.status_code_mappings):
                     error_message = self.status_code_mappings[status_code]
@@ -217,19 +398,56 @@ class OpenAISDKResponse(OpenAI):
                     self.logger.info(f'Status Code: {status_code}, \n'
                                      f'Original Error Message: {e}, \n'
                                      f'Return Message: {error_message} ')
-                    return error_message
+                    return GenerationResult(
+                        content=error_message,
+                        finish_reason='content_filter',
+                        finish_reason_raw=str(status_code),
+                        timing=_client_timing(
+                            None, queue_ms,
+                            (time.perf_counter() - wall_start) * 1000,
+                            attempts),
+                        provider='openai_responses',
+                        api_style='sdk',
+                        extra={'mapped_status_code': status_code},
+                    )
+                last_error_type = classify_exception(e,
+                                                     status_code=status_code,
+                                                     message=str(e))
                 self.logger.error(f'error occurs at {self.openai_api_base}')
                 self.logger.error(e)
+                if not is_retryable_error(last_error_type):
+                    break
             except Exception as e:
+                last_exc = e
+                last_status = getattr(e, 'status_code', last_status)
+                last_message = str(e)
+                last_error_type = classify_exception(e,
+                                                     status_code=last_status,
+                                                     message=last_message)
                 self.logger.error(f'error occurs at {self.openai_api_base}')
                 self.logger.error(e)
+                if not is_retryable_error(last_error_type):
+                    break
             finally:
                 self.release()
-            num_retries += 1
 
-        raise RuntimeError('Calling OpenAI Responses API failed after '
-                           f'retrying for {self.retry} times. Check the logs '
-                           'for details.')
+        wall_ms = (time.perf_counter() - wall_start) * 1000
+        error = build_error_dict(
+            last_exc,
+            error_type=last_error_type or 'unknown',
+            message=last_message
+            or (str(last_exc) if last_exc is not None else
+                'Calling OpenAI Responses API failed after retrying'),
+            status_code=last_status,
+            attempts=attempts,
+            raw_body=last_body,
+        )
+        return GenerationResult(
+            error=error,
+            provider='openai_responses',
+            api_style='sdk',
+            timing=_client_timing(latency_ms, queue_ms, wall_ms, attempts),
+        )
 
     def _preprocess_messages(
         self,

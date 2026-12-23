@@ -14,7 +14,6 @@ from mmengine.utils import mkdir_or_exist
 
 import opencompass.datasets  # noqa: F401
 from opencompass.openicl.icl_inferencer import (ParallelChatInferencer,
-                                                ParallelChatMLInferencer,
                                                 ParallelGenInferencer)
 from opencompass.registry import (ICL_INFERENCERS, ICL_PROMPT_TEMPLATES,
                                   ICL_RETRIEVERS, TASKS)
@@ -76,6 +75,14 @@ class OpenICLInferConcurrentTask(BaseTask):
         self.dump_only_message_path = cfg.get('dump_only_message_path', None)
         self.poll_interval = cfg.get('poll_interval', 1.0)
         self.log_interval = cfg.get('log_interval', 30.0)
+        # v2 prediction options (may also be set by cli/main.py)
+        self.dump_pred_details = cfg.get('dump_pred_details', True)
+        self.prediction_format = cfg.get('prediction_format', 'v2')
+        self.raw_store = cfg.get('raw_store', 'on')
+        self.raw_store_retries = cfg.get('raw_store_retries', False)
+        self.on_infer_error = cfg.get('on_infer_error', 'record')
+        self.max_consecutive_errors = cfg.get('max_consecutive_errors', 50)
+        self.max_error_rate = cfg.get('max_error_rate', None)
 
     def get_command(self, cfg_path, template):
         sys.path.append(os.getcwd())
@@ -151,7 +158,12 @@ class OpenICLInferConcurrentTask(BaseTask):
         if key not in cfg:
             cfg[key] = value
 
-    def _build_inferencer(self, model, model_cfg, dataset_cfg, max_workers):
+    def _build_inferencer(self,
+                          model,
+                          model_cfg,
+                          dataset_cfg,
+                          max_workers,
+                          num_samples=None):
         infer_cfg = dataset_cfg['infer_cfg']
         inferencer_cfg = infer_cfg['inferencer'].copy()
         inferencer_type = self._inferencer_name(inferencer_cfg.get('type'))
@@ -162,16 +174,12 @@ class OpenICLInferConcurrentTask(BaseTask):
             inferencer_cfg['type'] = ParallelGenInferencer
         elif inferencer_type == 'ChatInferencer':
             inferencer_cfg['type'] = ParallelChatInferencer
-        elif inferencer_type == 'ChatMLInferencer':
-            inferencer_cfg['type'] = ParallelChatMLInferencer
 
         if inferencer_type not in (
                 'ChatInferencer',
                 'GenInferencer',
-                'ChatMLInferencer',
                 'ParallelChatInferencer',
                 'ParallelGenInferencer',
-                'ParallelChatMLInferencer',
         ):
             raise NotImplementedError(
                 f'Unsupported inferencer type `{inferencer_type}` '
@@ -187,7 +195,77 @@ class OpenICLInferConcurrentTask(BaseTask):
         inferencer_cfg['max_seq_len'] = model_cfg.get('max_seq_len')
         inferencer_cfg['dump_res_length'] = self.dump_res_length
         inferencer_cfg['dump_only_message_path'] = self.dump_only_message_path
-        return ICL_INFERENCERS.build(inferencer_cfg)
+        inferencer_cfg['dump_pred_details'] = self.dump_pred_details
+        inferencer_cfg['prediction_format'] = self.prediction_format
+        inferencer_cfg['raw_store'] = self.raw_store
+        inferencer_cfg['raw_store_retries'] = self.raw_store_retries
+        inferencer_cfg['on_infer_error'] = self.on_infer_error
+        inferencer_cfg['max_consecutive_errors'] = self.max_consecutive_errors
+        inferencer_cfg['max_error_rate'] = self.max_error_rate
+        inferencer = ICL_INFERENCERS.build(inferencer_cfg)
+        try:
+            from opencompass.utils.prediction import build_meta_context
+            config_ref = self.cfg.get('config_ref')
+            if not isinstance(config_ref, dict):
+                config_ref = None
+            inferencer.meta_context = build_meta_context(
+                model_cfg=model_cfg,
+                dataset_cfg=dataset_cfg,
+                task_type=self.__class__.__name__,
+                inferencer_name=inferencer_type,
+                config_ref=config_ref,
+                num_samples=num_samples,
+                think_tag=getattr(model, 'think_tag', None),
+                max_out_len=model_cfg.get('max_out_len', None),
+            )
+            inferencer.pricing = model_cfg.get('pricing')
+        except Exception as e:
+            self.logger.warning(f'Failed to build prediction meta: {e}')
+        return inferencer
+
+    def _record_infer_manifest(self, model_cfg, dataset_cfg, out_path):
+        try:
+            from opencompass.utils import (dataset_abbr_from_cfg,
+                                           model_abbr_from_cfg)
+            from opencompass.utils.manifest import append_event
+            from opencompass.utils.prediction import load_prediction_meta
+            meta = load_prediction_meta(out_path) or {}
+            stats = meta.get('stats') or {}
+            raw_rel = None
+            for suffix in ('.raw.jsonl.zst', '.raw.jsonl.gz', '.raw.jsonl'):
+                cand = osp.splitext(out_path)[0] + suffix
+                if osp.exists(cand):
+                    raw_rel = osp.relpath(cand,
+                                          self.work_dir).replace(os.sep, '/')
+                    break
+            config_ref = self.cfg.get('config_ref')
+            if not isinstance(config_ref, dict):
+                config_ref = {}
+            append_event(
+                self.work_dir, {
+                    'kind':
+                    'infer',
+                    'model':
+                    model_abbr_from_cfg(model_cfg),
+                    'dataset':
+                    dataset_abbr_from_cfg(dataset_cfg),
+                    'path':
+                    osp.relpath(out_path, self.work_dir).replace(os.sep, '/'),
+                    'raw':
+                    raw_rel,
+                    'config_hash':
+                    config_ref.get('hash'),
+                    'config_path':
+                    config_ref.get('file'),
+                    'status':
+                    'success',
+                    'stats': {
+                        'total': stats.get('total'),
+                        'error': stats.get('error'),
+                    },
+                })
+        except Exception as e:
+            self.logger.warning(f'Failed to append manifest infer event: {e}')
 
     def _run_dataset_task(self, model_cfg, dataset_cfg, tokens, max_workers,
                           progress: _ProgressTracker,
@@ -214,8 +292,11 @@ class OpenICLInferConcurrentTask(BaseTask):
             retriever_cfg['dataset'] = dataset
             retriever = ICL_RETRIEVERS.build(retriever_cfg)
 
-            inferencer = self._build_inferencer(model, model_cfg, dataset_cfg,
-                                                max_workers)
+            inferencer = self._build_inferencer(model,
+                                                model_cfg,
+                                                dataset_cfg,
+                                                max_workers,
+                                                num_samples=len(dataset.test))
             if hasattr(inferencer, 'progress_tracker'):
                 inferencer.progress_tracker = progress
 
@@ -242,6 +323,7 @@ class OpenICLInferConcurrentTask(BaseTask):
             self.logger.error(f'Infer failed with\n{trace}')
         else:
             status.update(status='done')
+            self._record_infer_manifest(model_cfg, dataset_cfg, out_path)
 
     def _remaining_total(self, running: List[_RunningTask],
                          max_pending_samples: int) -> int:

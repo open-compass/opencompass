@@ -23,6 +23,12 @@ from opencompass.registry import (ICL_EVALUATORS, MODELS, TASKS,
 from opencompass.tasks.base import BaseTask, extract_role_pred
 from opencompass.utils import (build_dataset_from_cfg, get_infer_output_path,
                                get_logger)
+from opencompass.utils.manifest import (append_event, compute_config_hash,
+                                        now_iso)
+from opencompass.utils.prediction import (is_error_record,
+                                          load_prediction_records,
+                                          load_predictions,
+                                          prediction_file_hash)
 
 
 @TASKS.register_module()
@@ -62,6 +68,8 @@ class OpenICLEvalTask(BaseTask):
             'task', {}).get('dump_details', False))
         self.cal_extract_rate = (cfg.get('eval', {}).get('runner', {}).get(
             'task', {}).get('cal_extract_rate', False))
+        self.exclude_infer_errors = (cfg.get('eval', {}).get('runner', {}).get(
+            'task', {}).get('exclude_infer_errors', False))
 
     def get_command(self, cfg_path, template):
         sys.path.append(os.getcwd())
@@ -103,32 +111,35 @@ class OpenICLEvalTask(BaseTask):
         # Load predictions
         pred_dicts, pred_strs = self._load_predictions()
 
-        if pred_strs is not None and all(
-                isinstance(item, dict) and 'rollout' in item
-                for item in pred_strs):
-            # Sum rollout
-            result = self._sum_rollout(
-                pred_strs,
-                test_set,
-                pred_dicts,
-            )
+        if self.exclude_infer_errors and pred_dicts:
+            keep_indices = [
+                i for i, pred in enumerate(pred_dicts)
+                if not (isinstance(pred, dict) and is_error_record(pred))
+            ]
+            if len(keep_indices) != len(pred_dicts):
+                self.logger.info(
+                    f'Excluding {len(pred_dicts) - len(keep_indices)} '
+                    'infer-error samples from evaluation.')
+                pred_dicts = [pred_dicts[i] for i in keep_indices]
+                if pred_strs is not None:
+                    pred_strs = [pred_strs[i] for i in keep_indices]
+                try:
+                    test_set = test_set.select(keep_indices)
+                except Exception:
+                    pass
 
-            # Save results
-            self._save_results(result)
+        # Process predictions
+        pred_strs = self._process_predictions(pred_strs)
 
-        else:
-            # Process predictions
-            pred_strs = self._process_predictions(pred_strs)
+        # Evaluate predictions
+        result = self._evaluate_predictions(
+            pred_strs,
+            test_set,
+            pred_dicts,
+        )
 
-            # Evaluate predictions
-            result = self._evaluate_predictions(
-                pred_strs,
-                test_set,
-                pred_dicts,
-            )
-
-            # Save results
-            self._save_results(result)
+        # Save results
+        self._save_results(result)
 
     def _load_and_preprocess_test_data(self):
         """Load test dataset and apply postprocessing if needed."""
@@ -166,24 +177,13 @@ class OpenICLEvalTask(BaseTask):
                 f'Prediction files not found: neither {filename} '
                 f'nor {partial_filename} exists')
 
-        if osp.exists(osp.realpath(filename)):
-            preds = mmengine.load(filename)
-            preds = [preds[str(i)] for i in range(len(preds))]
-        else:
-            filename = partial_filename
-            preds = []
-            i = 1
-            while osp.exists(osp.realpath(filename)):
-                try:
-                    sub_preds = mmengine.load(filename)
-                    preds.extend(
-                        [sub_preds[str(i)] for i in range(len(sub_preds))])
-                    filename = root + f'_{i}' + ext
-                    i += 1
-                except Exception as e:
-                    self.logger.error(
-                        f'Error loading prediction file {filename}: {e}')
-                    break
+        try:
+            preds_dict = load_predictions(filename, view='legacy')
+        except FileNotFoundError:
+            raise FileNotFoundError(
+                f'Prediction files not found: neither {filename} '
+                f'nor {partial_filename} exists')
+        preds = [preds_dict[str(i)] for i in range(len(preds_dict))]
 
         pred_dicts = copy.deepcopy(preds)
         preds = {k: [pred.get(k) for pred in preds] for k in preds[0]}
@@ -348,82 +348,6 @@ class OpenICLEvalTask(BaseTask):
             result.pop('details', None)
         return result
 
-    def _sum_rollout(
-        self,
-        pred_strs,
-        test_set,
-        pred_dicts,
-    ):
-
-        # breakpoint()
-        n = self.dataset_cfg.get('n', 1)
-        real_size = len(test_set) // n
-
-        def select_fn(i, real_size, x):
-            if isinstance(x, Dataset):
-                return x.select(range(i * real_size, (i + 1) * real_size))
-            elif isinstance(x, Iterable):
-                return x[i * real_size:(i + 1) * real_size]
-            else:
-                return x
-
-        total_neg_logprob = 0.0
-        total_tokens = 0
-        finish_counts = defaultdict(int)
-        successful_samples = 0
-
-        result = {}
-
-        for i in range(n):
-            replica_pred_strs = select_fn(i, real_size, pred_strs)
-            replica_total_neg_logprob = 0.0
-            replica_total_tokens = 0
-            replica_finish_counts = defaultdict(int)
-            replica_successful_samples = 0
-
-            for pred_sample in replica_pred_strs:
-                replica_total_neg_logprob += pred_sample['rollout'][
-                    'sum_neg_logprob']
-                replica_total_tokens += pred_sample['rollout']['num_tokens']
-                replica_finish_counts[pred_sample['rollout']
-                                      ['finish_reason']] += 1
-                if pred_sample['rollout']['num_tokens'] > 0:
-                    replica_successful_samples += 1
-
-            replica_entropy_nats = replica_total_neg_logprob / replica_total_tokens
-            replica_avg_length = replica_total_tokens / replica_successful_samples if replica_successful_samples > 0 else 0.0
-
-            result[f'{i}_th rollout results'] = dict(
-                total_neg_logprob=replica_total_neg_logprob,
-                total_tokens=replica_total_tokens,
-                finish_reason=replica_finish_counts,
-                successful_samples=replica_successful_samples,
-                entropy_nats=replica_entropy_nats,
-                replica_avg_length=replica_avg_length,
-            )
-
-            total_neg_logprob += replica_total_neg_logprob
-            total_tokens += replica_total_tokens
-            for reason, count in replica_finish_counts.items():
-                finish_counts[reason] += count
-            successful_samples += replica_successful_samples
-
-        entropy_nats = total_neg_logprob / total_tokens
-        avg_length = total_tokens / successful_samples if successful_samples > 0 else 0.0
-
-        result['total rollout results'] = dict(
-            total_neg_logprob=total_neg_logprob,
-            total_tokens=total_tokens,
-            finish_reason=finish_counts,
-            successful_samples=successful_samples,
-            entropy_nats=entropy_nats,
-            replica_avg_length=avg_length,
-        )
-
-        result['total predictions'] = pred_dicts
-
-        return result
-
     def _save_results(self, result):
         """Save evaluation results to file."""
         out_path = get_infer_output_path(
@@ -432,7 +356,72 @@ class OpenICLEvalTask(BaseTask):
             osp.join(self.work_dir, 'results'),
         )
         mkdir_or_exist(osp.split(out_path)[0])
+
+        # Attach eval meta (kept out of the top-level metric columns so
+        # that mixed old/new result files keep metric tuples consistent).
+        pred_path = get_infer_output_path(
+            self.model_cfg,
+            self.dataset_cfg,
+            osp.join(self.work_dir, 'predictions'),
+        )
+        meta = result.get('meta') if isinstance(result.get('meta'),
+                                                dict) else {}
+        infer_error_count = 0
+        infer_error_rate = None
+        try:
+            records = load_prediction_records(pred_path)
+            total = len(records)
+            infer_error_count = sum(
+                1 for rec in records.values()
+                if isinstance(rec, dict) and is_error_record(rec))
+            infer_error_rate = (infer_error_count / total) if total else 0.0
+        except Exception:
+            pass
+        config_ref = self.cfg.get('config_ref') if hasattr(self,
+                                                           'cfg') else None
+        if isinstance(config_ref, dict):
+            config_hash = config_ref.get('hash')
+            config_path = config_ref.get('file')
+        else:
+            config_hash = compute_config_hash(self.cfg)
+            config_path = None
+        try:
+            pred_rel = osp.relpath(pred_path,
+                                   self.work_dir).replace(os.sep, '/')
+        except Exception:
+            pred_rel = pred_path
+        meta.update({
+            'infer_error_count': infer_error_count,
+            'infer_error_rate': infer_error_rate,
+            'prediction_path': pred_rel,
+            'prediction_file_hash': prediction_file_hash(pred_path),
+            'config_hash': config_hash,
+        })
+        result['meta'] = meta
         mmengine.dump(result, out_path, ensure_ascii=False, indent=4)
+
+        try:
+            from opencompass.utils import (dataset_abbr_from_cfg,
+                                           model_abbr_from_cfg)
+            append_event(
+                self.work_dir, {
+                    'kind':
+                    'eval',
+                    'model':
+                    model_abbr_from_cfg(self.model_cfg),
+                    'dataset':
+                    dataset_abbr_from_cfg(self.dataset_cfg),
+                    'path':
+                    osp.relpath(out_path, self.work_dir).replace(os.sep, '/'),
+                    'prediction_path':
+                    pred_rel,
+                    'config_hash':
+                    config_hash,
+                    'config_path':
+                    config_path,
+                })
+        except Exception as e:
+            self.logger.warning(f'Failed to append manifest event: {e}')
 
     def extract_rate(self, results):
         """This function is designed for calculating the extraction rate.

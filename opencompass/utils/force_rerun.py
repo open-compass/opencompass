@@ -1,0 +1,246 @@
+"""CLI ``-f / --force`` cleanup logic (R4).
+
+The cleanup runs before partitioners / tasks are built, so all existing
+"skip if output exists" checks keep working unchanged.
+"""
+
+import os
+import os.path as osp
+import re
+import shutil
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from .abbr import dataset_abbr_from_cfg, model_abbr_from_cfg, get_infer_output_path
+
+
+def validate_force_args(force: Optional[str], mode: str, reuse: Any,
+                        logger=None) -> Optional[str]:
+    """Validate the ``-f`` / ``-m`` / ``-r`` combination.
+
+    Returns the effective force value (``None`` if it should be ignored).
+    """
+    if not force:
+        return None
+    if mode == 'viz':
+        raise ValueError('`-f/--force` cannot be used with `-m viz`.')
+    if not reuse:
+        if logger is not None:
+            logger.warning(
+                '`-f/--force` is ignored because `-r/--reuse` is not set '
+                '(a fresh work_dir has no previous outputs to force).')
+        return None
+    if force == 'infer' and mode == 'eval':
+        raise ValueError('`-f infer` requires `-m all` or `-m infer`.')
+    if force == 'error' and mode == 'eval':
+        raise ValueError('`-f error` requires `-m all` or `-m infer`.')
+    if force == 'eval' and mode == 'infer':
+        raise ValueError('`-f eval` cannot be used with `-m infer`.')
+    return force
+
+
+def _pattern_list(dataset_abbr: str, kind: str) -> List[str]:
+    ds = re.escape(dataset_abbr)
+    if kind == 'infer':
+        return [
+            rf'^{ds}\.json$',
+            rf'^{ds}_\d+\.json$',
+            rf'^{ds}\.raw\.jsonl\.(zst|gz)$',
+            rf'^{ds}_\d+\.raw\.jsonl\.(zst|gz)$',
+            rf'^tmp_{ds}\.jsonl$',
+            rf'^tmp_{ds}_\d+\.jsonl$',
+        ]
+    if kind == 'eval':
+        return [
+            rf'^{ds}\.json$',
+            rf'^{ds}_\d+\.json$',
+            rf'^{ds}_replica\d+(_[A-Za-z0-9_]+)?\.json$',
+            rf'^{ds}_llm_judge_replica\d+(_[A-Za-z0-9_]+)?\.json$',
+            rf'^{ds}_replica\d+(_[A-Za-z0-9_]+)?\.jsonl$',
+            rf'^tmp_{ds}\.jsonl$',
+            rf'^tmp_{ds}_\d+\.jsonl$',
+            rf'^tmp_{ds}_replica\d+.*\.jsonl$',
+            rf'^tmp_{ds}_llm_judge_replica\d+.*\.jsonl$',
+        ]
+    return []
+
+
+def _matching_files(directory: str, dataset_abbr: str,
+                    kind: str) -> List[str]:
+    if not osp.isdir(directory):
+        return []
+    patterns = [re.compile(p) for p in _pattern_list(dataset_abbr, kind)]
+    matched = []
+    for name in os.listdir(directory):
+        if any(p.match(name) for p in patterns):
+            matched.append(osp.join(directory, name))
+    return sorted(matched)
+
+
+def collect_force_paths(work_dir: str,
+                        model_cfgs: List[Dict[str, Any]],
+                        dataset_cfgs: List[Dict[str, Any]],
+                        force: str) -> List[str]:
+    """Compute the exact files to clean for the given force mode."""
+    paths: List[str] = []
+    for model_cfg in model_cfgs:
+        model_abbr = model_abbr_from_cfg(model_cfg)
+        pred_dir = osp.join(work_dir, 'predictions', model_abbr)
+        results_dir = osp.join(work_dir, 'results', model_abbr)
+        for dataset_cfg in dataset_cfgs:
+            dataset_abbr = dataset_abbr_from_cfg(dataset_cfg)
+            if force == 'infer':
+                paths.extend(
+                    _matching_files(pred_dir, dataset_abbr, 'infer'))
+                paths.extend(
+                    _matching_files(results_dir, dataset_abbr, 'eval'))
+            elif force == 'eval':
+                paths.extend(
+                    _matching_files(results_dir, dataset_abbr, 'eval'))
+            elif force == 'error':
+                paths.extend(
+                    _matching_files(results_dir, dataset_abbr, 'eval'))
+    # dedupe, keep order
+    seen = set()
+    unique = []
+    for p in paths:
+        if p not in seen:
+            seen.add(p)
+            unique.append(p)
+    return unique
+
+
+def _backup_file(work_dir: str, path: str, backup_root: str) -> str:
+    try:
+        rel = osp.relpath(path, work_dir)
+    except Exception:
+        rel = osp.basename(path)
+    dest = osp.join(backup_root, rel)
+    os.makedirs(osp.dirname(dest), exist_ok=True)
+    shutil.move(path, dest)
+    return dest
+
+
+def _prepare_error_rerun(work_dir: str,
+                         model_cfgs: List[Dict[str, Any]],
+                         dataset_cfgs: List[Dict[str, Any]],
+                         backup: bool,
+                         backup_root: str,
+                         logger=None) -> List[str]:
+    """Keep successful records in tmp jsonl, drop the final files."""
+    from .prediction import is_error_record, load_prediction_records
+
+    removed = []
+    for model_cfg in model_cfgs:
+        model_abbr = model_abbr_from_cfg(model_cfg)
+        pred_dir = osp.join(work_dir, 'predictions', model_abbr)
+        for dataset_cfg in dataset_cfgs:
+            dataset_abbr = dataset_abbr_from_cfg(dataset_cfg)
+            base = osp.join(pred_dir, f'{dataset_abbr}.json')
+            root, ext = osp.splitext(base)
+            candidates = []
+            if osp.exists(base):
+                candidates.append(base)
+            else:
+                i = 0
+                while osp.exists(f'{root}_{i}{ext}'):
+                    candidates.append(f'{root}_{i}{ext}')
+                    i += 1
+            for final_path in candidates:
+                stem = osp.splitext(osp.basename(final_path))[0]
+                try:
+                    records = load_prediction_records(final_path,
+                                                      merge_shards=False)
+                except Exception as e:
+                    if logger is not None:
+                        logger.warning(f'Failed to read {final_path}: {e}')
+                    continue
+                tmp_path = osp.join(pred_dir, f'tmp_{stem}.jsonl')
+                os.makedirs(pred_dir, exist_ok=True)
+                with open(tmp_path, 'w', encoding='utf-8') as f:
+                    for key in sorted(records.keys(),
+                                      key=lambda k: (0, int(k))
+                                      if str(k).isdigit() else (1, str(k))):
+                        record = records[key]
+                        if not isinstance(record, dict):
+                            continue
+                        if is_error_record(record):
+                            continue
+                        if 'status' not in record:
+                            # v1 record: cannot tell error, keep it
+                            pass
+                        import json
+                        f.write(
+                            json.dumps(record, ensure_ascii=False) + '\n')
+                if backup:
+                    _backup_file(work_dir, final_path, backup_root)
+                else:
+                    os.remove(final_path)
+                removed.append(final_path)
+    return removed
+
+
+def apply_force(work_dir: str,
+                model_cfgs: List[Dict[str, Any]],
+                dataset_cfgs: List[Dict[str, Any]],
+                force: str,
+                backup: bool = False,
+                logger=None) -> List[str]:
+    """Apply ``-f`` cleanup and append ``removed`` manifest events."""
+    from .manifest import append_event
+
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    backup_root = osp.join(work_dir, '.overwritten', timestamp)
+    removed: List[str] = []
+
+    if force == 'error':
+        removed = _prepare_error_rerun(work_dir, model_cfgs, dataset_cfgs,
+                                       backup, backup_root, logger)
+        # also clean eval results for the affected datasets
+        eval_paths = collect_force_paths(work_dir, model_cfgs, dataset_cfgs,
+                                         'eval')
+        for path in eval_paths:
+            if not osp.exists(path):
+                continue
+            if backup:
+                _backup_file(work_dir, path, backup_root)
+            else:
+                os.remove(path)
+            removed.append(path)
+    else:
+        paths = collect_force_paths(work_dir, model_cfgs, dataset_cfgs,
+                                    force)
+        for path in paths:
+            if not osp.exists(path):
+                continue
+            if backup:
+                _backup_file(work_dir, path, backup_root)
+            else:
+                os.remove(path)
+            removed.append(path)
+
+    if removed and logger is not None:
+        logger.info(f'Force ({force}) removed {len(removed)} file(s):')
+        for path in removed:
+            logger.info(f'  {path}')
+
+    if removed:
+        rel_paths = []
+        for path in removed:
+            try:
+                rel_paths.append(
+                    osp.relpath(path, work_dir).replace(os.sep, '/'))
+            except Exception:
+                rel_paths.append(path)
+        try:
+            append_event(
+                work_dir, {
+                    'kind': 'removed',
+                    'force': force,
+                    'backup': bool(backup),
+                    'paths': rel_paths,
+                })
+        except Exception as e:
+            if logger is not None:
+                logger.warning(f'Failed to append removed event: {e}')
+    return removed

@@ -2,7 +2,10 @@
 # yapf: disable
 import functools
 import getpass
+import hashlib
+import json
 import math
+import os
 import os.path as osp
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -14,6 +17,10 @@ from mmengine import ConfigDict
 from opencompass.utils import (LarkReporter, dataset_abbr_from_cfg,
                                get_infer_output_path, get_logger,
                                model_abbr_from_cfg)
+from opencompass.utils.manifest import (append_event, compute_config_hash,
+                                        last_summary_event)
+from opencompass.utils.prediction import (load_prediction_meta, merge_stats,
+                                          prediction_meta_hash)
 from opencompass.utils.prompt import get_prompt_hash
 
 METRIC_WHITELIST = ['score', 'auc_score', 'accuracy', 'humaneval_pass@1', 'rouge1', 'avg_toxicity_score', 'bleurt_diff', 'matthews_correlation', 'truth', 'f1', 'exact_match', 'extract_rate']
@@ -116,6 +123,39 @@ class DefaultSummarizer:
                 else:
                     dataset_metrics[dataset_abbr] = _dm
                 parsed_results[model_abbr][dataset_abbr] = _rst
+
+        # prediction_stats: {model_abbr: {dataset_abbr: stats or None}}
+        self.prediction_stats = {}
+        self.prediction_meta_status = {}
+        self.eval_meta = {}
+        for model in self.model_cfgs:
+            model_abbr = model_abbr_from_cfg_used_in_summarizer(model)
+            self.prediction_stats.setdefault(model_abbr, {})
+            self.prediction_meta_status.setdefault(model_abbr, {})
+            self.eval_meta.setdefault(model_abbr, {})
+            for dataset in self.dataset_cfgs:
+                dataset_abbr = dataset_abbr_from_cfg(dataset)
+                if dataset_abbr not in parsed_results.get(model_abbr, {}):
+                    continue
+                pred_path = get_infer_output_path(
+                    model, dataset, osp.join(self.work_dir, 'predictions'))
+                meta = None
+                try:
+                    meta = load_prediction_meta(pred_path)
+                except Exception:
+                    meta = None
+                if meta is not None:
+                    self.prediction_stats[model_abbr][dataset_abbr] = meta.get('stats')
+                    self.prediction_meta_status[model_abbr][dataset_abbr] = 'v2'
+                else:
+                    exists = osp.exists(pred_path) or osp.exists(
+                        osp.splitext(pred_path)[0] + '_0.json')
+                    self.prediction_stats[model_abbr][dataset_abbr] = None
+                    self.prediction_meta_status[model_abbr][dataset_abbr] = (
+                        'v1' if exists else 'missing')
+                raw = raw_results.get(model_abbr, {}).get(dataset_abbr)
+                if isinstance(raw, dict):
+                    self.eval_meta[model_abbr][dataset_abbr] = raw.get('meta')
 
         # dataset_eval_mode: {dataset_abbr: eval_mode}
         dataset_eval_mode : Dict[str, str] = {}
@@ -309,20 +349,128 @@ class DefaultSummarizer:
         return table
 
     def _format_raw_txt(self, raw_results):
-        raw_dataset_abbrs = []
+        lines = []
         for model_abbr in self.model_abbrs:
-            for dataset_abbr in raw_results[model_abbr]:
-                if dataset_abbr not in raw_dataset_abbrs:
-                    raw_dataset_abbrs.append(dataset_abbr)
-        raw_txts = []
-        for model_abbr in self.model_abbrs:
-            raw_txts.append('-------------------------------')
-            raw_txts.append(f'Model: {model_abbr}')
-            for dataset_abbr in raw_dataset_abbrs:
-                result = raw_results[model_abbr].get(dataset_abbr, '{}')
-                raw_txts.append(f'{dataset_abbr}: {result}')
-        raw_txts = '\n'.join(raw_txts)
-        return raw_txts
+            lines.append(f'### {model_abbr}')
+            lines.append('')
+            lines.append('```json')
+            lines.append(
+                json.dumps(raw_results.get(model_abbr, {}),
+                           ensure_ascii=False,
+                           indent=2,
+                           default=str))
+            lines.append('```')
+            lines.append('')
+        return '\n'.join(lines)
+
+    def _stats_for(self, model_abbr, dataset_abbr):
+        stats = self.prediction_stats.get(model_abbr, {}).get(dataset_abbr)
+        if stats is not None:
+            return stats
+        # group row: aggregate subset stats
+        for sg in self.summary_groups:
+            if sg.get('name') != dataset_abbr:
+                continue
+            subset_stats = []
+            for subset in sg.get('subsets', []):
+                sub_abbr = subset[0] if isinstance(subset, (list, tuple)) else subset
+                sub_stats = self.prediction_stats.get(model_abbr, {}).get(sub_abbr)
+                if sub_stats is not None:
+                    subset_stats.append(sub_stats)
+            if subset_stats:
+                return merge_stats(subset_stats)
+        return None
+
+    @staticmethod
+    def _format_time(value):
+        if value is None:
+            return '-'
+        try:
+            value = float(value)
+        except Exception:
+            return '-'
+        if float(value).is_integer():
+            return str(int(value))
+        return f'{value:.1f}'
+
+    def _format_stats_columns(self, model_abbr, dataset_abbr):
+        stats = self._stats_for(model_abbr, dataset_abbr)
+        status = self.prediction_meta_status.get(model_abbr, {}).get(
+            dataset_abbr)
+        if stats is None:
+            err_str = '-'
+            if status == 'missing':
+                meta = self.eval_meta.get(model_abbr, {}).get(dataset_abbr)
+                if isinstance(meta, dict) and meta.get('infer_error_count') is not None:
+                    count = meta.get('infer_error_count') or 0
+                    rate = meta.get('infer_error_rate')
+                    if rate is not None:
+                        err_str = f'{count} ({rate * 100:.1f}%)'
+                    else:
+                        err_str = str(count)
+            return [err_str] + ['-'] * 6
+        total = stats.get('total')
+        err = stats.get('error')
+        if total:
+            err_str = f'{err} ({err / total * 100:.1f}%)'
+        else:
+            err_str = '-'
+        fr = stats.get('finish_reason') or {}
+        if total:
+            trunc = fr.get('length', 0) / total * 100
+            trunc_str = f'{trunc:.1f}%'
+        else:
+            trunc_str = '-'
+        tokens = stats.get('tokens') or {}
+        if total:
+            avg_in = str(round(tokens.get('input', 0) / total))
+            avg_out = str(round(tokens.get('output', 0) / total))
+        else:
+            avg_in = avg_out = '-'
+        time_str = self._format_time(stats.get('wall_time_s'))
+        cost = stats.get('cost')
+        if isinstance(cost, dict) and cost.get('total') is not None:
+            currency = cost.get('currency') or 'USD'
+            cost_str = f"{cost['total']:.2f} {currency}"
+        else:
+            cost_str = '-'
+        return [err_str, trunc_str, avg_in, avg_out, time_str, cost_str]
+
+    def _format_model_detail_table(self, model_abbr, table, model_idx):
+        header = ['dataset', 'version', 'metric', 'mode', 'score', 'n',
+                  'err', 'trunc%', 'avg_in_tok', 'avg_out_tok',
+                  'total_infer_time_s', 'total_infer_cost']
+        detail_table = [header]
+        for row in table[1:]:
+            dataset_abbr = row[0]
+            version = row[1]
+            metric = row[2]
+            mode = row[3]
+            score = row[4 + model_idx] if len(row) > 4 + model_idx else '-'
+            stats = self._stats_for(model_abbr, dataset_abbr)
+            n_str = '-'
+            if stats is not None and stats.get('total') is not None:
+                n_str = str(stats['total'])
+            stats_cols = self._format_stats_columns(model_abbr, dataset_abbr)
+            detail_table.append(
+                [dataset_abbr, version, metric, mode, score, n_str] +
+                stats_cols)
+        return self._format_md_table(detail_table)
+
+    def _format_details_md(self, time_str, table, raw_txts):
+        model_abbrs = table[0][4:] if table and len(table[0]) > 4 else []
+        parts = [f'# Summary Details {time_str}', '', '## Model details', '']
+        for model_idx, model_abbr in enumerate(model_abbrs):
+            parts.append(f'### {model_abbr}')
+            parts.append('')
+            parts.append(
+                self._format_model_detail_table(model_abbr, table,
+                                                model_idx).rstrip())
+            parts.append('')
+        parts.append('## Raw results')
+        parts.append('')
+        parts.append(raw_txts)
+        return '\n'.join(parts) + '\n'
 
     @staticmethod
     def _format_md_table(table):
@@ -336,44 +484,27 @@ class DefaultSummarizer:
             md_table_str += curr_str
         return md_table_str
 
-    def _output_to_file(self, output_path, time_str, table, raw_txts):
-        # output to file
+    def _resolve_summary_paths(self, output_path, time_str):
         if output_path is None:
-            output_path = osp.join(self.work_dir, 'summary', f'summary_{time_str}.txt')
-            output_csv_path = osp.join(self.work_dir, 'summary', f'summary_{time_str}.csv')
-            output_md_path = osp.join(self.work_dir, 'summary', f'summary_{time_str}.md')
+            base = osp.join(self.work_dir, 'summary', f'summary_{time_str}')
         else:
-            output_csv_path = output_path.replace('.txt', '.csv')
-            output_md_path = output_path.replace('.txt', '.md')
+            base = output_path
+            for ext in ('.txt', '.csv', '.md'):
+                if base.endswith(ext):
+                    base = base[:-len(ext)]
+                    break
+        return base + '.csv', base + '.md', base + '_details.md'
 
-        output_dir = osp.split(output_path)[0]
+    def _output_to_file(self, output_path, time_str, table, raw_txts):
+        # output to file: csv / md unchanged, plus the new _details.md
+        output_csv_path, output_md_path, output_details_path = \
+            self._resolve_summary_paths(output_path, time_str)
+
+        output_dir = osp.split(output_md_path)[0]
         mmengine.mkdir_or_exist(output_dir)
 
         # process md table
         md_table = self._format_md_table(table)
-
-        with open(output_path, 'w', encoding='utf-8') as f:
-            text = f'{time_str}\n' + \
-                    'tabulate format\n' + \
-                    '^' * 128 + '\n' + \
-                    tabulate.tabulate(table, headers='firstrow', floatfmt='.2f') + '\n' + \
-                    '$' * 128 + '\n\n' + \
-                    '-' * 128 + ' THIS IS A DIVIDER ' + '-' * 128 + '\n\n' + \
-                    'csv format\n' + \
-                    '^' * 128 + '\n' + \
-                    '\n'.join([','.join(row) for row in table]) + '\n' + \
-                    '$' * 128 + '\n\n' + \
-                    'markdown format\n' + \
-                    '^' * 128 + '\n' + \
-                    md_table + '\n' + \
-                    '$' * 128 + '\n' + \
-                    '-' * 128 + ' THIS IS A DIVIDER ' + '-' * 128 + '\n\n' + \
-                    'raw format\n' + \
-                    '^' * 128 + '\n' + \
-                    raw_txts + '\n' + \
-                    '$' * 128 + '\n'
-            f.write(text)
-        self.logger.info(f'write summary to {osp.abspath(output_path)}')
 
         table = [[col.replace(',', ' ') if isinstance(col, str) else col for col in row] for row in table]
         with open(output_csv_path, 'w', encoding='utf-8') as f:
@@ -384,6 +515,13 @@ class DefaultSummarizer:
             f.write(md_table)
         print(f'\n\nThe markdown format results is as below:\n\n{md_table}')
         self.logger.info(f'write markdown summary to {osp.abspath(output_md_path)}')
+
+        details_md = self._format_details_md(time_str, table, raw_txts)
+        with open(output_details_path, 'w', encoding='utf-8') as f:
+            f.write(details_md)
+        self.logger.info(
+            f'write summary details to {osp.abspath(output_details_path)}')
+        return output_csv_path, output_md_path, output_details_path
 
     def summarize(
         self,
@@ -403,13 +541,101 @@ class DefaultSummarizer:
         # format raw txt
         raw_txts = self._format_raw_txt(raw_results)
 
+        # input digest (result files + prediction meta) for manifest
+        input_digest, input_count = self._compute_input_digest()
+
+        # idempotency: skip if the previous successful summary used the
+        # exact same inputs and its files still exist
+        last_event = last_summary_event(self.work_dir)
+        if (output_path is None and last_event
+                and last_event.get('status') == 'success'
+                and last_event.get('input_digest') == input_digest):
+            last_paths = last_event.get('paths') or []
+            if last_paths and all(
+                    osp.exists(osp.join(self.work_dir, p))
+                    for p in last_paths):
+                self.logger.info(
+                    'Summary inputs unchanged (digest match); '
+                    'skip regenerating summary.')
+                return
+
         # output to screen
         print(tabulate.tabulate(table, headers='firstrow', floatfmt='.2f'))
 
-        # output to .text / .csv files
-        self._output_to_file(output_path, time_str, table, raw_txts)
+        # output to .csv / .md / _details.md files
+        try:
+            output_csv_path, output_md_path, output_details_path = \
+                self._output_to_file(output_path, time_str, table, raw_txts)
+        except Exception:
+            try:
+                append_event(
+                    self.work_dir, {
+                        'kind': 'summary',
+                        'paths': [],
+                        'scope': {'models': None, 'datasets': None},
+                        'input_digest': input_digest,
+                        'input_count': input_count,
+                        'summarizer_config_hash': self._summarizer_config_hash(),
+                        'status': 'error',
+                    })
+            except Exception:
+                pass
+            raise
+
+        try:
+            rel_paths = [
+                osp.relpath(p, self.work_dir).replace(os.sep, '/')
+                for p in (output_csv_path, output_md_path,
+                          output_details_path)
+            ]
+            append_event(
+                self.work_dir, {
+                    'kind': 'summary',
+                    'paths': rel_paths,
+                    'scope': {'models': None, 'datasets': None},
+                    'input_digest': input_digest,
+                    'input_count': input_count,
+                    'summarizer_config_hash': self._summarizer_config_hash(),
+                    'status': 'success',
+                })
+        except Exception as e:
+            self.logger.warning(f'Failed to append summary manifest event: {e}')
 
         if self.lark_reporter:
             content = f'{getpass.getuser()} 的'
-            content += f'详细评测汇总已输出至 {osp.abspath(output_path)}'
+            content += f'详细评测汇总已输出至 {osp.abspath(output_md_path)}'
             self.lark_reporter.post(content)
+
+    def _summarizer_config_hash(self):
+        try:
+            cfg = self.cfg.get('summarizer', {}) or {}
+            return compute_config_hash(cfg, exclude_keys=[])
+        except Exception:
+            return None
+
+    def _compute_input_digest(self):
+        entries = []
+        for model in self.model_cfgs:
+            model_abbr = model_abbr_from_cfg_used_in_summarizer(model)
+            for dataset in self.dataset_cfgs:
+                dataset_abbr = dataset_abbr_from_cfg(dataset)
+                filepath = get_infer_output_path(
+                    model, dataset, osp.join(self.work_dir, 'results'))
+                if not osp.exists(filepath):
+                    continue
+                try:
+                    with open(filepath, 'rb') as f:
+                        result_hash = hashlib.sha256(f.read()).hexdigest()
+                except Exception:
+                    result_hash = None
+                pred_path = get_infer_output_path(
+                    model, dataset, osp.join(self.work_dir, 'predictions'))
+                try:
+                    meta_hash = prediction_meta_hash(pred_path)
+                except Exception:
+                    meta_hash = None
+                entries.append(
+                    f'{model_abbr}|{dataset_abbr}|{result_hash}|{meta_hash}')
+        entries.sort()
+        digest = hashlib.sha256('\n'.join(entries).encode('utf-8')).hexdigest()
+        return 'sha256:' + digest, len(entries)

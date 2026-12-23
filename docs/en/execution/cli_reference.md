@@ -95,11 +95,3 @@ The following arguments generate a dataset configuration from a local file:
 | `--custom-dataset-meta-path PATH`         | None          | Specify the metadata file for the custom dataset.                                           |
 | `--custom-dataset-data-type {mcq,qa}`     | Auto-detected | Select multiple-choice or question-answer data.                                             |
 | `--custom-dataset-infer-method {gen,ppl}` | Auto-detected | Select generative or PPL inference.                                                         |
-
-## Result Persistence Arguments
-
-| Argument                    | Default | Description                                                                                                                                                            |
-| --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-sp`, `--station-path DIR` | None    | Specify a shared result directory. When this argument or `station_path` in the configuration is set, results are saved to the shared directory after the run.          |
-| `--read-from-station`       | `False` | Read existing results from the shared directory before execution, write them into the current experiment's `results/`, and skip model-dataset combinations whose results already exist. |
-| `--station-overwrite`       | `False` | Allow existing files to be overwritten when saving results to the shared directory.                                                                                    |

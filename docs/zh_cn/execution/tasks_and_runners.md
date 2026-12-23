@@ -239,4 +239,4 @@ opencompass my_eval.py -w outputs/my_eval \
     -r 20260903_120000 -m viz
 ```
 
-使用 `eval` 或 `viz` 模式时，需要通过 `--reuse` 指定已有实验，或使用结果站读取机制。
+使用 `eval` 或 `viz` 模式时，需要通过 `--reuse` 指定已有实验。

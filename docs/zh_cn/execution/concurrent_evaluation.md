@@ -46,7 +46,7 @@ OpenCompass 主进程
 
 ### 与 Parallel Inferencer 的关系
 
-`ParallelGenInferencer`、`ParallelChatInferencer` 和 `ParallelChatMLInferencer` 分别是相应单数据集推理器的并发子类：`batch_size` 固定为 1，通过线程池并发处理**同一数据集内**的多个样本请求，并将结果逐样本写入 `tmp_*.jsonl` 以实现增量保存。任务重启后可跳过已经完成的样本，并通过 `progress_tracker` 上报进度。
+`ParallelGenInferencer` 和 `ParallelChatInferencer` 分别是相应单数据集推理器的并发子类：`batch_size` 固定为 1，通过线程池并发处理**同一数据集内**的多个样本请求，并将结果逐样本写入 `tmp_*.jsonl` 以实现增量保存。任务重启后可跳过已经完成的样本，并通过 `progress_tracker` 上报进度。
 
 两层组件的分工：
 
@@ -55,7 +55,7 @@ OpenCompass 主进程
 | Task 层       | `OpenICLInferConcurrentTask` | 跨数据集调度、共享请求配额并写入状态文件         |
 | Inferencer 层 | `ParallelGenInferencer` 等   | 在单个数据集内执行样本级并发、增量写入并上报进度 |
 
-并发任务在运行时会**自动**将数据集配置中的 `GenInferencer`、`ChatInferencer` 或 `ChatMLInferencer` 替换为对应的 Parallel 版本，并传入 `max_infer_workers` 与进度回调。其他推理器（如 `PPLInferencer`、`SCInferencer`）目前尚不支持，使用时会抛出异常。
+并发任务在运行时会**自动**将数据集配置中的 `GenInferencer` 或 `ChatInferencer` 替换为对应的 Parallel 版本，并传入 `max_infer_workers` 与进度回调。其他推理器（如 `PPLInferencer`、`SCInferencer`）目前尚不支持，使用时会抛出异常。
 
 Parallel Inferencer 也可以**单独使用**：在数据集配置的 `infer_cfg` 中直接指定，无需使用并发推理任务。
 

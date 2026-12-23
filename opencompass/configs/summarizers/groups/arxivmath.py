@@ -1,10 +1,10 @@
 arxivmath_summary_groups = [
     dict(
-        name='arxivmath_08_to_10_avg@4',
+        name='arxivmath_08_to_10',
         subsets=[
-            ['arxivmath_0826', 'accuracy (4 runs average)'],
-            ['arxivmath_0926', 'accuracy (4 runs average)'],
-            ['arxivmath_1026', 'accuracy (4 runs average)'],
+            ['arxivmath_0826', 'accuracy'],
+            ['arxivmath_0926', 'accuracy'],
+            ['arxivmath_1026', 'accuracy'],
         ],
         # Weighting by problem count (57 / 53 / 47) gives the micro-average
         # accuracy over all 157 problems.

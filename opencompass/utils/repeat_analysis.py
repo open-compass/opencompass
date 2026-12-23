@@ -316,7 +316,11 @@ def _gzip_compression_ratio(text: str) -> float:
 
 
 def _iter_prediction_items(path: Path) -> Iterator[Tuple[str, Dict[str, Any]]]:
-    data = json.loads(path.read_text(encoding='utf-8'))
+    from opencompass.utils.prediction import load_predictions
+    try:
+        data = load_predictions(str(path), view='legacy', merge_shards=False)
+    except Exception:
+        data = json.loads(path.read_text(encoding='utf-8'))
     if isinstance(data, dict):
         for sample_id, sample in data.items():
             yield str(sample_id), sample

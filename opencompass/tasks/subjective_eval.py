@@ -19,6 +19,7 @@ from opencompass.utils import (build_dataset_from_cfg, dataset_abbr_from_cfg,
                                deal_with_judge_model_abbr, get_data_path,
                                get_infer_output_path, get_logger,
                                model_abbr_from_cfg, task_abbr_from_cfg)
+from opencompass.utils.prediction import load_predictions
 
 
 class SubjectiveEvalTask(BaseTask):
@@ -159,7 +160,7 @@ class SubjectiveEvalTask(BaseTask):
 
         # If use Naive partition in infer stage
         if osp.exists(osp.realpath(filename)):
-            preds = mmengine.load(filename)
+            preds = load_predictions(filename, view='legacy')
             pred_strs = [
                 preds[str(i)]['prediction'] for i in range(len(preds))
             ]
@@ -169,11 +170,13 @@ class SubjectiveEvalTask(BaseTask):
             pred_strs = []
             i = 1
             while osp.exists(osp.realpath(filename)):
-                preds = mmengine.load(filename)
+                preds = load_predictions(filename,
+                                         view='legacy',
+                                         merge_shards=False)
                 filename = root + f'_{i}' + ext
                 i += 1
                 pred_strs += [
-                    preds[str(i)]['prediction'] for i in range(len(preds))
+                    preds[str(j)]['prediction'] for j in range(len(preds))
                 ]
         # Get all predictions in pred_strs
 
@@ -277,7 +280,7 @@ class SubjectiveEvalTask(BaseTask):
         else:
             # If use Naive partition in infer stage
             if osp.exists(osp.realpath(filename)):
-                preds = mmengine.load(filename)
+                preds = load_predictions(filename, view='legacy')
                 pred_strs = [
                     preds[str(i)]['prediction'] for i in range(len(preds))
                 ]
@@ -287,11 +290,13 @@ class SubjectiveEvalTask(BaseTask):
                 pred_strs = []
                 i = 1
                 while osp.exists(osp.realpath(filename)):
-                    preds = mmengine.load(filename)
+                    preds = load_predictions(filename,
+                                             view='legacy',
+                                             merge_shards=False)
                     filename = root + f'_{i}' + ext
                     i += 1
                     pred_strs += [
-                        preds[str(i)]['prediction'] for i in range(len(preds))
+                        preds[str(j)]['prediction'] for j in range(len(preds))
                     ]
         # Get all judgements in pred_strs
         # If take SubjectSizePartition, get new pred_strs based on test_range

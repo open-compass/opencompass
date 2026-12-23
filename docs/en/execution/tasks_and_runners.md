@@ -239,4 +239,4 @@ opencompass my_eval.py -w outputs/my_eval \
     -r 20260903_120000 -m viz
 ```
 
-When using `eval` or `viz` mode, specify an existing experiment through `--reuse` or use the result-station read mechanism.
+When using `eval` or `viz` mode, specify an existing experiment through `--reuse`.

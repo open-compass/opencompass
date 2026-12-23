@@ -1,16 +1,25 @@
 """Parallel Generation Inferencer."""
-import copy
 import inspect
 import json
 import os
 import os.path as osp
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
+from opencompass.models.base import BaseModel
 from opencompass.registry import ICL_INFERENCERS
 from opencompass.utils import batched
+from opencompass.utils.prediction import (GenerationError, GenerationResult,
+                                          build_error_dict,
+                                          build_record_from_generation_result,
+                                          compute_prompt_hash,
+                                          compute_sample_uid,
+                                          raw_record_from_result)
+from opencompass.utils.raw_store import append_raw_record, raw_path_for
 
 from ..icl_prompt_template import PromptTemplate
 from ..icl_retriever import BaseRetriever
@@ -74,6 +83,10 @@ class ParallelGenInferencer(GenInferencer):
                   output_json_filepath: Optional[str] = None,
                   output_json_filename: Optional[str] = None) -> List:
         output_handler = GenInferencerOutputHandler()
+        output_handler.meta_context = self.meta_context
+        output_handler.legacy_format = (self.prediction_format == 'legacy')
+        output_handler.created_at = datetime.now().astimezone().isoformat(
+            timespec='seconds')
 
         if output_json_filepath is None:
             output_json_filepath = self.output_json_filepath
@@ -127,67 +140,121 @@ class ParallelGenInferencer(GenInferencer):
         num_return_sequences = getattr(self.model, 'generation_kwargs',
                                        {}).get('num_return_sequences', 1)
 
+        raw_path = None
+        if self.raw_store != 'off':
+            raw_path = raw_path_for(
+                osp.join(output_json_filepath, output_json_filename))
+
+        dataset_abbr = self._sample_uid_prefix(output_json_filename)
+        input_columns = getattr(ds_reader, 'input_columns', None)
+        output_column = getattr(ds_reader, 'output_column', None)
+        dataset_test = None
+        try:
+            dataset_test = ds_reader.dataset['test']
+        except Exception:
+            dataset_test = None
+
+        def _sample_meta(idx):
+            sample_uid = None
+            try:
+                row = dataset_test[idx] if dataset_test is not None else None
+                sample_uid = compute_sample_uid(dataset_abbr, row,
+                                                input_columns, output_column)
+            except Exception:
+                sample_uid = None
+            return sample_uid
+
+        def _infer_one(entry, gold, idx):
+            t0 = time.perf_counter()
+            try:
+                parsed_entry = self.model.parse_template(entry, mode='gen')
+                if self.multiround:
+                    prediction = self._fill_single_chat_turns(
+                        entry, extra_gen_kwargs)
+                    result = GenerationResult(
+                        content='',
+                        legacy_value=prediction,
+                    )
+                    if isinstance(prediction, list):
+                        result.content = ''
+                        result.legacy_value = prediction
+                elif num_return_sequences == 1 and isinstance(
+                        self.model, BaseModel) and hasattr(
+                            self.model, 'generate_results_from_template'):
+                    results = self.model.generate_results_from_template(
+                        [entry],
+                        max_out_len=self.max_out_len,
+                        **extra_gen_kwargs)
+                    result = results[0]
+                else:
+                    generated = self.model.generate_from_template(
+                        [entry],
+                        max_out_len=self.max_out_len,
+                        **extra_gen_kwargs)
+                    if num_return_sequences == 1:
+                        prediction = generated[0]
+                    else:
+                        prediction = list(
+                            batched(generated, num_return_sequences))[0]
+                    result = BaseModel._wrap_generate_output(
+                        prediction, getattr(self.model, 'think_tag',
+                                            '</think>'))
+            except GenerationError as e:
+                result = GenerationResult(error=e.to_dict())
+            except Exception as e:
+                logger.error('\n'.join(
+                    traceback.format_exc().splitlines()[:20]))
+                result = GenerationResult(
+                    error=build_error_dict(e, error_type='unknown'))
+            wall_ms = (time.perf_counter() - t0) * 1000
+            return {
+                'idx': idx,
+                'result': result,
+                'origin_prompt':
+                parsed_entry if 'parsed_entry' in locals() else None,
+                'prompt_template': entry,
+                'gold': gold,
+                'wall_ms': wall_ms,
+                'sample_uid': _sample_meta(idx),
+            }
+
+        def _save_payload(payload):
+            result = payload['result']
+            idx = payload['idx']
+            raw_ref = None
+            if raw_path is not None:
+                try:
+                    raw_record = raw_record_from_result(
+                        result, idx, sample_uid=payload.get('sample_uid'))
+                    raw_ref = append_raw_record(raw_path, raw_record)
+                except Exception as e:  # pragma: no cover
+                    logger.warning(
+                        f'Failed to write raw record for idx {idx}: {e}')
+            record = build_record_from_generation_result(
+                result,
+                idx,
+                origin_prompt=payload.get('origin_prompt'),
+                gold=payload.get('gold'),
+                model=self.model,
+                prompt_template=payload.get('prompt_template'),
+                pricing=self.pricing,
+                dataset_abbr=dataset_abbr,
+                dump_details=self.dump_pred_details,
+                raw_ref=raw_ref,
+                wall_ms=payload.get('wall_ms'),
+                sample_uid=payload.get('sample_uid'),
+                prompt_hash=compute_prompt_hash(payload.get('prompt_template'))
+                if payload.get('prompt_template') is not None else None,
+            )
+            output_handler.save_record(record)
+
         start_time_stamp = time.time()
         num_sample = 0
         max_workers = self._resolve_max_workers()
-
-        def _infer_one(entry, gold, idx):
-            parsed_entry = self.model.parse_template(entry, mode='gen')
-
-            if self.multiround:
-                prediction = self._fill_single_chat_turns(
-                    entry, extra_gen_kwargs)
-            else:
-                generated = self.model.generate_from_template(
-                    [entry], max_out_len=self.max_out_len, **extra_gen_kwargs)
-                if num_return_sequences == 1:
-                    prediction = generated[0]
-                else:
-                    prediction = list(batched(generated,
-                                              num_return_sequences))[0]
-
-            res_dict = dict(
-                origin_prompt=parsed_entry,
-                prediction=prediction,
-                idx=idx,
-                gold=gold,
-            )
-
-            if self.dump_res_length:
-                if self.multiround and isinstance(parsed_entry, list):
-                    input_length = self._compute_multiround_input_lengths(
-                        entry)
-                elif isinstance(parsed_entry, str):
-                    input_length = self.model.get_token_len(parsed_entry)
-                elif isinstance(parsed_entry, list):
-                    input_length = 0
-                    for i in range(len(parsed_entry)):
-                        if 'prompt' in parsed_entry[i]:
-                            parsed_entry[i][
-                                'input_length'] = self.model.get_token_len(
-                                    parsed_entry[i]['prompt'])
-                        elif 'content' in parsed_entry[i]:
-                            parsed_entry[i][
-                                'input_length'] = self.model.get_token_len(
-                                    parsed_entry[i]['content'])
-                        else:
-                            logger.error(
-                                'Cannot find prompt field in the message!')
-                        input_length += parsed_entry[i]['input_length']
-
-                pred_str = copy.deepcopy(prediction)
-                if isinstance(pred_str, dict):
-                    pred_str = pred_str['prediction']
-
-                if isinstance(pred_str, str):
-                    res_length = self.model.get_token_len(pred_str)
-                else:
-                    res_length = [
-                        self.model.get_token_len(pred) for pred in pred_str
-                    ]
-                res_dict['res_length'] = res_length
-                res_dict['input_length'] = input_length
-            return res_dict
+        consecutive_errors = 0
+        total_errors = 0
+        circuit_broken = False
+        completed = total_samples - len(todo)
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [
@@ -195,10 +262,37 @@ class ParallelGenInferencer(GenInferencer):
                 for idx, entry, gold in zip(todo, entries, golds)
             ]
 
-            completed = total_samples - len(todo)
             for future in as_completed(futures):
-                res_dict = future.result()
-                output_handler.save_results(**res_dict)
+                try:
+                    payload = future.result()
+                except Exception as e:
+                    # Should not happen (handled inside _infer_one), but
+                    # keep the dataset alive in record mode.
+                    logger.error('\n'.join(
+                        traceback.format_exc().splitlines()[:20]))
+                    payload = None
+                    err = build_error_dict(e, error_type='unknown')
+                    result = GenerationResult(error=err)
+                    # best-effort record without idx: skip if unknown
+                    consecutive_errors += 1
+                    total_errors += 1
+                    if consecutive_errors >= self.max_consecutive_errors:
+                        circuit_broken = True
+                        for f in futures:
+                            f.cancel()
+                        break
+                    continue
+
+                result = payload['result']
+                if result.error is not None:
+                    if self.on_infer_error == 'raise':
+                        raise GenerationError.from_error_dict(result.error)
+                    consecutive_errors += 1
+                    total_errors += 1
+                else:
+                    consecutive_errors = 0
+
+                _save_payload(payload)
                 completed += 1
                 self._progress_update(1)
                 num_sample += 1
@@ -209,7 +303,31 @@ class ParallelGenInferencer(GenInferencer):
                     output_handler.write_to_jsonl(output_json_filepath,
                                                   tmp_jsonl_filename)
 
+                if consecutive_errors >= self.max_consecutive_errors:
+                    logger.error(
+                        f'Circuit breaker triggered: {consecutive_errors} '
+                        'consecutive errors, stop submitting new samples.')
+                    circuit_broken = True
+                    for f in futures:
+                        f.cancel()
+                    break
+
         end_time_stamp = time.time()
+        output_handler.wall_time_s = end_time_stamp - start_time_stamp
+
+        # Detect duplicate sample_uid (append #k suffix)
+        seen_uids = {}
+        for record in output_handler.results_dict.values():
+            uid = record.get('sample_uid') if isinstance(record,
+                                                         dict) else None
+            if not uid:
+                continue
+            if uid in seen_uids:
+                seen_uids[uid] += 1
+                record['sample_uid'] = f'{uid}#{seen_uids[uid]}'
+                output_handler.duplicate_uid_count += 1
+            else:
+                seen_uids[uid] = 0
 
         if self.is_main_process:
             os.makedirs(output_json_filepath, exist_ok=True)
@@ -229,6 +347,17 @@ class ParallelGenInferencer(GenInferencer):
             }
             with open(timer_filepath, 'a') as f:
                 f.write(json.dumps(time_dict) + '\n')
+
+        error_rate = None
+        if total_samples:
+            error_rate = total_errors / total_samples
+        if circuit_broken or (self.max_error_rate is not None
+                              and error_rate is not None
+                              and error_rate > self.max_error_rate):
+            raise RuntimeError(
+                f'Inference aborted for {output_json_filename}: '
+                f'total_errors={total_errors}, circuit_broken='
+                f'{circuit_broken}')
 
         return [
             sample['prediction']

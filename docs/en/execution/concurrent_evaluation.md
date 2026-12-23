@@ -46,7 +46,7 @@ Concurrency controls and related arguments are:
 
 ### Relationship to Parallel Inferencers
 
-`ParallelGenInferencer`, `ParallelChatInferencer`, and `ParallelChatMLInferencer` are concurrent subclasses of their corresponding single-dataset Inferencers. They fix `batch_size` at 1, use a thread pool to process multiple sample requests from the **same dataset** concurrently, write each result incrementally to `tmp_*.jsonl` so that completed samples can be skipped after a restart, and report progress through `progress_tracker`.
+`ParallelGenInferencer` and `ParallelChatInferencer` are concurrent subclasses of their corresponding single-dataset Inferencers. They fix `batch_size` at 1, use a thread pool to process multiple sample requests from the **same dataset** concurrently, write each result incrementally to `tmp_*.jsonl` so that completed samples can be skipped after a restart, and report progress through `progress_tracker`.
 
 The two layers are responsible for:
 
@@ -55,7 +55,7 @@ The two layers are responsible for:
 | Task       | `OpenICLInferConcurrentTask`  | Across datasets: one process manages several datasets, shares request budget, and writes status files |
 | Inferencer | `ParallelGenInferencer`, etc. | Within a dataset: sample-level concurrent requests, incremental output, and progress callbacks        |
 
-At runtime, the concurrent task **automatically** replaces `GenInferencer`/`ChatInferencer`/`ChatMLInferencer` in dataset configurations with the corresponding Parallel version and passes `max_infer_workers` plus a progress callback. Other inferencers such as `PPLInferencer` and `SCInferencer` are currently unsupported and raise an error.
+At runtime, the concurrent task **automatically** replaces `GenInferencer`/`ChatInferencer` in dataset configurations with the corresponding Parallel version and passes `max_infer_workers` plus a progress callback. Other inferencers such as `PPLInferencer` and `SCInferencer` are currently unsupported and raise an error.
 
 A Parallel Inferencer can also be used **on its own** by declaring it directly in Dataset `infer_cfg`, without the concurrent task:
 
