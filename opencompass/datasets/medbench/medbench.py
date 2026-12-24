@@ -10,7 +10,6 @@ from opencompass.registry import ICL_EVALUATORS, LOAD_DATASET
 from opencompass.utils import get_data_path
 
 from ..base import BaseDataset
-from .math_equivalence import is_equiv
 from .post_process import parse_math_answer, parse_qa_multiple_answer
 
 import evaluate
@@ -56,16 +55,16 @@ class MedBenchDataset(BaseDataset):
 class MedBenchEvaluator(BaseEvaluator):
 
     def score(self, predictions, references):
-        # predictions: [[]]
-        # references: [[]]
+        """Compare parsed option letters with string or list references."""
         predictions = [parse_qa_multiple_answer(pred) for pred in predictions]
         details = []
         cnt = 0
         for pred, ref in zip(predictions, references):
-            detail = {'pred': pred, 'answer': ref, 'correct': False}
-            if is_equiv(pred, ref):
+            ref_options = re.findall(r'[A-Z]', ref) if isinstance(ref, str) else ref
+            is_correct = bool(ref_options) and set(pred) == set(ref_options)
+            detail = {'pred': pred, 'answer': ref, 'correct': is_correct}
+            if is_correct:
                 cnt += 1
-                detail['correct'] = True
             details.append(detail)
         score = cnt / len(predictions) * 100
         return {'Accuracy': score, 'details': details}
