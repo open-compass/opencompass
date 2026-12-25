@@ -332,10 +332,8 @@ from opencompass.datasets.scicode import process_hdf5_to_tuple
                 for script in python_scripts
             ]
 
-        results = []
-        for future in concurrent.futures.as_completed(futures):
-            result = future.result()
-            results.append(result)
+        # Keep the order of python_scripts: the results are zipped with it
+        results = [future.result() for future in futures]
 
         all_results = {}
         for script_path, result in zip(python_scripts, results):
