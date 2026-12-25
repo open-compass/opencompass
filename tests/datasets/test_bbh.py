@@ -1,6 +1,8 @@
 import unittest
 
-from opencompass.datasets.bbh import BBHEvaluator, bbh_freeform_postprocess
+from opencompass.datasets.bbh import (BBHEvaluator, BBHEvaluator_mcq,
+                                      bbh_freeform_postprocess,
+                                      bbh_mcq_postprocess)
 
 
 class TestBBHFreeform(unittest.TestCase):
@@ -12,8 +14,7 @@ class TestBBHFreeform(unittest.TestCase):
                 'So the answer is No, because the last speaker lies.'),
             'No',
         )
-        self.assertEqual(bbh_freeform_postprocess('Answer is **yes**.'),
-                         'Yes')
+        self.assertEqual(bbh_freeform_postprocess('Answer is **yes**.'), 'Yes')
 
     def test_freeform_postprocess_normalizes_word_sorting_commas(self):
         self.assertEqual(
@@ -47,6 +48,76 @@ class TestBBHFreeform(unittest.TestCase):
 
         self.assertEqual(result['score'], 0.0)
         self.assertFalse(result['details'][0]['correct'])
+
+
+class TestBBHMcq(unittest.TestCase):
+
+    def test_mcq_postprocess_reads_the_final_answer(self):
+        self.assertEqual(
+            bbh_mcq_postprocess('The answer is (A). Wait, that is wrong. '
+                                'So the answer is (C).'),
+            'C',
+        )
+
+    def test_mcq_postprocess_is_case_insensitive_and_allows_a_colon(self):
+        self.assertEqual(
+            bbh_mcq_postprocess('I tried (C). The Answer Is: (B)'), 'B')
+        self.assertEqual(bbh_mcq_postprocess('The ANSWER IS: D'), 'D')
+        self.assertEqual(bbh_mcq_postprocess('So the answer is:\n(D)'), 'D')
+
+    def test_mcq_postprocess_ignores_later_explanations(self):
+        for text in [
+                'So the answer is (C). I am confident this answer is correct.',
+                "So the answer is (C). The answer isn't (A) because he left.",
+                'The answer is (C). Note that the answer is not (B).',
+                'The answer is (C). This answer is a good fit.',
+                'The answer is C. The answer is not (B).',
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bbh_mcq_postprocess(text), 'C')
+
+    def test_mcq_postprocess_reads_a_revised_bare_choice(self):
+        self.assertEqual(
+            bbh_mcq_postprocess('The answer is (A). Correction: '
+                                'the answer is **C** because (B) is false.'),
+            'C',
+        )
+
+    def test_mcq_postprocess_stops_before_another_question(self):
+        continuation = '\n\nQ: Next?\nA: So the answer is (A).'
+        for text in [
+                'So the answer is (B).',
+                '(B)',
+                'So the answer is A Beautiful Mind (B).',
+                '\nQ: First?\nA: So the answer is (B).',
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bbh_mcq_postprocess(text + continuation), 'B')
+
+    def test_mcq_postprocess_distinguishes_words_from_options(self):
+        for text, expected in [
+            ('So the answer is A Beautiful Mind (C).', 'C'),
+            ('So the answer is I think (D).', 'D'),
+            ('The answer is (B). The answer is A because (C) is false.', 'A'),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bbh_mcq_postprocess(text), expected)
+
+    def test_mcq_postprocess_keeps_single_answer_behaviour(self):
+        self.assertEqual(bbh_mcq_postprocess('So the answer is (A).'), 'A')
+        self.assertEqual(bbh_mcq_postprocess('(A)'), 'A')
+        self.assertEqual(bbh_mcq_postprocess('A'), 'A')
+
+    def test_mcq_evaluator_scores_the_final_answer(self):
+        predictions = [
+            bbh_mcq_postprocess(
+                'The answer is (A). On reflection the answer is (C).')
+        ]
+        references = [bbh_mcq_postprocess('(C)')]
+        result = BBHEvaluator_mcq().score(predictions=predictions,
+                                          references=references)
+
+        self.assertEqual(result['score'], 100.0)
 
 
 if __name__ == '__main__':
