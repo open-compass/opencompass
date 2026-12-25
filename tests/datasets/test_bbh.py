@@ -83,6 +83,26 @@ class TestBBHMcq(unittest.TestCase):
             'C',
         )
 
+    def test_mcq_postprocess_stops_before_another_question(self):
+        continuation = '\n\nQ: Next?\nA: So the answer is (A).'
+        for text in [
+                'So the answer is (B).',
+                '(B)',
+                'So the answer is A Beautiful Mind (B).',
+                '\nQ: First?\nA: So the answer is (B).',
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bbh_mcq_postprocess(text + continuation), 'B')
+
+    def test_mcq_postprocess_distinguishes_words_from_options(self):
+        for text, expected in [
+            ('So the answer is A Beautiful Mind (C).', 'C'),
+            ('So the answer is I think (D).', 'D'),
+            ('The answer is (B). The answer is A because (C) is false.', 'A'),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bbh_mcq_postprocess(text), expected)
+
     def test_mcq_postprocess_keeps_single_answer_behaviour(self):
         self.assertEqual(bbh_mcq_postprocess('So the answer is (A).'), 'A')
         self.assertEqual(bbh_mcq_postprocess('(A)'), 'A')
