@@ -229,3 +229,45 @@ class TestAPITemplateParser(unittest.TestCase):
                         'prompt': 'B2'
                     },
                 ]))
+
+    def test_parse_template_gen_stops_before_generate_role(self):
+        parser = APITemplateParser(meta_template=dict(round=[
+            dict(role='HUMAN', api_role='HUMAN'),
+            dict(role='BOT', api_role='BOT', generate=True)
+        ], ))
+        prompt = PromptList([
+            {
+                'section': 'begin',
+                'pos': 'begin'
+            },
+            {
+                'role': 'HUMAN',
+                'prompt': 'U0'
+            },
+            {
+                'role': 'BOT',
+                'prompt': 'B0'
+            },
+            {
+                'section': 'begin',
+                'pos': 'end'
+            },
+        ])
+        result = parser.parse_template(prompt, mode='gen')
+        self.assertEqual(result, PromptList([{
+            'role': 'HUMAN',
+            'prompt': 'U0'
+        }]))
+        result = parser.parse_template(prompt, mode='ppl')
+        self.assertEqual(
+            result,
+            PromptList([
+                {
+                    'role': 'HUMAN',
+                    'prompt': 'U0'
+                },
+                {
+                    'role': 'BOT',
+                    'prompt': 'B0'
+                },
+            ]))

@@ -341,7 +341,8 @@ class APITemplateParser:
                     role_dict = self._update_role_dict(item)
                     api_prompts, generate = self._prompt2api(
                         item, role_dict, for_gen=mode == 'gen')
-                    prompt.append(api_prompts)
+                    if api_prompts:
+                        prompt.append(api_prompts)
 
             # merge the consecutive prompts assigned to the same role
             new_prompt = PromptList([prompt[0]])
