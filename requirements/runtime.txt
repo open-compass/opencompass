@@ -4,6 +4,8 @@ cpm_kernels
 datasets>=2.12.0,<4.0.0
 einops>=0.5.0
 evaluate>=0.3.0
+# filelock>=3.30 rejects forked HumanEval workers (#2745)
+filelock<3.30.0
 func_timeout
 fuzzywuzzy
 gradio-client
