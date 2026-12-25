@@ -1,6 +1,7 @@
 import csv
 import json
 import os.path as osp
+import re
 from os import environ
 
 from datasets import Dataset, DatasetDict
@@ -104,8 +105,34 @@ class TriviaQADatasetV3(BaseDataset):
         return Dataset.from_list(data_list)
 
 
+def _join_initials(text: str) -> str:
+    """Join initials, so that 'R. E. M.' and 'R.E.M.' both read 'REM.'."""
+    return re.sub(r'\b([^\W\d_])\.\s*(?=[^\W\d_]\b)', r'\1', text)
+
+
+def _normalize_answer(text: str) -> str:
+    """Normalize like ``general_postprocess``, without cutting the text at
+    its first period or comma."""
+    text = re.sub(r'[^\w\s]', '', _join_initials(text))
+    text = re.sub(r'\b(a|an|the)\b', '', text, flags=re.IGNORECASE)
+    return re.sub(r'\s+', ' ', text).strip().lower()
+
+
+def _find_words(text: str, words: str) -> int:
+    """Return where ``words`` first occur in ``text`` as whole words, or -1,
+    so that 'ten' is not found in 'tennessee'."""
+    match = re.search(r'(?<!\w)' + re.escape(words) + r'(?!\w)', text)
+    return match.start() if match else -1
+
+
 @ICL_EVALUATORS.register_module()
 class TriviaQAEvaluator(BaseEvaluator):
+    """Count a prediction as correct when a whole gold answer occurs in it as
+    whole words, starting before the prediction's first period or comma.
+
+    A gold answer may run past that period or comma, as 'St. Louis' and
+    'Washington, D.C.' do.
+    """
 
     def score(self, predictions, references):
         if len(predictions) != len(references):
@@ -117,19 +144,24 @@ class TriviaQAEvaluator(BaseEvaluator):
             prediction = prediction.split('a:')[-1]
             prediction = prediction.split('answer:')[-1]
             prediction = prediction.strip()
-            prediction = general_postprocess(prediction)
-            processed_predictions.append(prediction)
-        processed_answers = [[general_postprocess(j).lower() for j in i]
+            first_clause = _normalize_answer(
+                general_postprocess(_join_initials(prediction)))
+            processed_predictions.append(
+                (_normalize_answer(prediction), len(first_clause)))
+        # Not general_postprocess: it cuts 'U.S.A.' down to 'u', which matches
+        # any prediction that contains the letter.
+        processed_answers = [[_normalize_answer(j) for j in i]
                              for i in references]
 
         details = []
         cnt = 0
-        for pred, cand_ans in zip(processed_predictions, processed_answers):
+        for (pred, first_clause_len), cand_ans in zip(processed_predictions,
+                                                      processed_answers):
             detail = {'pred': pred, 'answer': cand_ans, 'correct': False}
-            # is_correct = any([cand == pred for cand in cand_ans])
-            # Skip references that normalize to an empty string; otherwise
-            # ``'' in pred`` is always True and marks every prediction correct.
-            is_correct = any([cand in pred for cand in cand_ans if cand])
+            # A gold answer that normalizes to an empty string never matches.
+            is_correct = any(
+                cand and 0 <= _find_words(pred, cand) < first_clause_len
+                for cand in cand_ans)
             cnt += int(is_correct)
             detail['correct'] = is_correct
             details.append(detail)
