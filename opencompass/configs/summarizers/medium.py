@@ -35,7 +35,7 @@ summarizer = dict(
         'WSC',
         'winogrande',
         # '翻译', # subcategory
-        'flores_100',
+        'flores_200',
         '--------- 知识 Knowledge ---------',  # category
         # '知识问答', # subcategory
         'BoolQ',

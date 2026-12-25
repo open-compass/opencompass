@@ -1074,7 +1074,7 @@ DATASETS_URL = {
     "/scicode": {
         "url":
         "http://opencompass.oss-cn-shanghai.aliyuncs.com/datasets/data/scicode.zip",
-        "md5": "9c6c64b8c70edc418f713419ea39989c",
+        "md5": "f82cf21bd0c5c96c39cbcab17e0b37de",
     },
     "/commonsenseqa": {
         "url":

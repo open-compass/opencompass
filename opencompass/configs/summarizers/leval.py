@@ -6,6 +6,8 @@ summarizer = dict(
         'LEval_quality',
         'LEval_tpo',
         'LEval_topic_retrieval',
+        'LEval_codeU',
+        'LEval_sci_fi',
         '--------- LEval Gen (ROUGE) ---------', # category
         'LEval_financialqa',
         'LEval_gov_report_summ',

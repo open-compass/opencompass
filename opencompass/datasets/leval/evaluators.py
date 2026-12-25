@@ -1,4 +1,6 @@
 import json
+import re
+import string
 from pathlib import Path
 from typing import List
 
@@ -141,3 +143,100 @@ class LEvalEMEvaluator(BaseEvaluator):
         score = cnt / len(predictions) * 100
 
         return {'score': score}
+
+
+def _normalize_answer(s: str) -> str:
+    """Normalize text the same way as official L-Eval ``Evaluation/em.py``."""
+
+    def remove_articles(text):
+        return re.sub(r'\b(a|an|the)\b', ' ', text)
+
+    def white_space_fix(text):
+        return ' '.join(text.split())
+
+    def remove_punc(text):
+        exclude = set(string.punctuation)
+        return ''.join(ch for ch in text if ch not in exclude)
+
+    return white_space_fix(remove_articles(remove_punc(s)))
+
+
+def _normalize_code_answer(response: str) -> str:
+    """Normalize code output the same way as official L-Eval."""
+    response = re.sub(r'\s+', ' ', response)
+    response = response.replace(',', '')
+    response = response.replace("'", '')
+    response = response.replace('\\', '')
+    response = response.replace('.0', '')
+    response = response.replace('] [', '][')
+    response = response.replace('[ [', '[[')
+    response = response.replace('] ]', ']]')
+    return response
+
+
+def _extract_code_output(response: str, gt: str) -> str:
+    """Extract the final code output like official L-Eval ``codeU``."""
+    gt_len = len(gt.split())
+    response = _normalize_code_answer(response)
+    response = response.replace('will be', '')
+    response = response.replace('of the code', '')
+    response = response.replace('is', '')
+    response = response.replace('would be', '')
+    response = response.replace('the value of', '')
+    response = response.replace('the result of', '')
+    response = response.replace('printed', '')
+    if 'the final output' in response:
+        response = response.split('the final output')[-1]
+        res = re.split(r'\s+', response)[:(gt_len + 3)]
+    else:
+        res = re.split(r'\s+', response)[-(gt_len + 3):]
+    return ' '.join(res)
+
+
+def _code_exact_match_score(prediction: str, ground_truth: str) -> float:
+    """Exact-match scoring from official L-Eval ``codeU``."""
+    flag = False
+    choice = ['A', 'B', 'C', 'D']
+    for char in _normalize_answer(ground_truth):
+        if char not in choice:
+            flag = True
+            break
+    if not flag:
+        if _normalize_answer(prediction) == _normalize_answer(ground_truth):
+            return 1
+        if set(_normalize_answer(prediction)).issubset(
+                set(_normalize_answer(ground_truth))):
+            return 0.25
+        return 0
+    try:
+        pre = float(prediction)
+        gt = float(ground_truth)
+        return int(pre == gt)
+    except ValueError:
+        if (ground_truth.lower().replace(' ', '') in
+                prediction.lower().replace(' ', '')):
+            return 1
+    return 0
+
+
+@ICL_EVALUATORS.register_module()
+class LEvalCodeUEvaluator(BaseEvaluator):
+    """Exact-match evaluator aligned with official L-Eval ``codeU``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+
+    def score(self, predictions, references):
+        if len(predictions) != len(references):
+            return {
+                'error': 'predictions and references have different '
+                'length'
+            }
+        if not predictions:
+            return {'error': 'empty predictions'}
+        total = 0.0
+        for prediction, reference in zip(predictions, references):
+            extracted = _extract_code_output(prediction, reference)
+            gt = _normalize_code_answer(reference)
+            total += _code_exact_match_score(extracted, gt)
+        return {'score': 100.0 * total / len(predictions)}

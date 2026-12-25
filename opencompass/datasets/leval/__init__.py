@@ -1,5 +1,7 @@
 from .evaluators import LEvalEMEvaluator  # noqa: F401, F403
 from .evaluators import LEvalGPTEvaluator  # noqa: F401, F403
+from .evaluators import LEvalCodeUEvaluator  # noqa: F401, F403
+from .leval_code_u import *  # noqa: F401, F403
 from .leval_coursera import *  # noqa: F401, F403
 from .leval_financial_qa import *  # noqa: F401, F403
 from .leval_gov_report_summ import *  # noqa: F401, F403
@@ -14,6 +16,7 @@ from .leval_paper_assistant import *  # noqa: F401, F403
 from .leval_patent_summ import *  # noqa: F401, F403
 from .leval_quality import *  # noqa: F401, F403
 from .leval_review_summ import *  # noqa: F401, F403
+from .leval_sci_fi import *  # noqa: F401, F403
 from .leval_scientific_qa import *  # noqa: F401, F403
 from .leval_topic_retrieval import *  # noqa: F401, F403
 from .leval_tpo import *  # noqa: F401, F403
