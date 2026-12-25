@@ -31,10 +31,13 @@ class BBHDataset(BaseDataset):
 
 @TEXT_POSTPROCESSORS.register_module('bbh-mcq')
 def bbh_mcq_postprocess(text: str) -> str:
-    ans = text
-    ans_line = re.split(r'answer is\s*:?\s*', ans, flags=re.IGNORECASE)
-    if len(ans_line) != 1:
-        ans = ans_line[-1].strip()
+    # Only a new choice can override an earlier answer.
+    choices = re.findall(
+        r'(?i:\banswer is)\b\s*(?::\s*)?(?:\*\*)?\(?([A-Z])\b', text)
+    if choices:
+        return choices[-1]
+
+    ans = text.split('answer is ', 1)[-1].strip()
     match = re.search(r'\(([A-Z])\)*', ans)
     if match:
         return match.group(1)

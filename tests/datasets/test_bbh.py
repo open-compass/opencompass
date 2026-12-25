@@ -65,6 +65,24 @@ class TestBBHMcq(unittest.TestCase):
         self.assertEqual(bbh_mcq_postprocess('The ANSWER IS: D'), 'D')
         self.assertEqual(bbh_mcq_postprocess('So the answer is:\n(D)'), 'D')
 
+    def test_mcq_postprocess_ignores_later_explanations(self):
+        for text in [
+                'So the answer is (C). I am confident this answer is correct.',
+                "So the answer is (C). The answer isn't (A) because he left.",
+                'The answer is (C). Note that the answer is not (B).',
+                'The answer is (C). This answer is a good fit.',
+                'The answer is C. The answer is not (B).',
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bbh_mcq_postprocess(text), 'C')
+
+    def test_mcq_postprocess_reads_a_revised_bare_choice(self):
+        self.assertEqual(
+            bbh_mcq_postprocess('The answer is (A). Correction: '
+                                'the answer is **C** because (B) is false.'),
+            'C',
+        )
+
     def test_mcq_postprocess_keeps_single_answer_behaviour(self):
         self.assertEqual(bbh_mcq_postprocess('So the answer is (A).'), 'A')
         self.assertEqual(bbh_mcq_postprocess('(A)'), 'A')
