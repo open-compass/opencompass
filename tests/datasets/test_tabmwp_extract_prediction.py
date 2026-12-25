@@ -1,4 +1,4 @@
-"""Regression tests for tabmwp.extract_prediction case-sensitivity fix.
+"""Regression tests for TabMWP choice extraction.
 
 ``extract_prediction`` matched the answer marker with the character class
 ``[Th]he`` (matches ``The`` or ``hhe``, *not* lowercase ``the``) in regexes
@@ -65,3 +65,23 @@ def test_uppercase_the_answer_is_unchanged():
     # Counter-example / neighbour: the already-working uppercase 'The' case is
     # unaffected by the fix and must still resolve to option B.
     assert EXTRACT('The answer is B', options=OPTIONS) == 'blue sky'
+
+
+def test_parenthesized_answer_without_option_text():
+    assert EXTRACT('The answer is (B).', options=OPTIONS) == 'blue sky'
+    assert EXTRACT('the answer is (b) blue sky', options=OPTIONS) == 'blue sky'
+    assert EXTRACT('By count, the answer is (A).', OPTIONS) == 'red apple'
+    assert EXTRACT('The answer is b.', OPTIONS) == 'blue sky'
+
+
+def test_answer_text_is_not_a_choice_letter():
+    options = ['Erica', 'Hunter', 'David', 'Larry']
+    assert EXTRACT('The answer is Hunter.', options) == 'Hunter'
+    assert EXTRACT('The answer is Hunter.  \n', options) == 'Hunter'
+    assert EXTRACT('The answer is David. BECAUSE: ...', options) == 'David'
+    assert EXTRACT('The answer is David because he won.', options) == 'David'
+
+
+def test_exact_answer_before_partial_word_overlap():
+    options = ['1 hour and 30 minutes', '30 minutes']
+    assert EXTRACT('The answer is 30 minutes.', options) == '30 minutes'
