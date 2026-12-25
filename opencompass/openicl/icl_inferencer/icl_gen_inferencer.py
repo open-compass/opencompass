@@ -112,25 +112,24 @@ class GenInferencer(BaseInferencer):
             ice_template=ice_template,
             prompt_template=prompt_template)
 
-        # 3.1 Fetch and zip prompt & gold answer if output column exists
+        # 3.1 Fetch gold answers if the output column exists
         ds_reader = retriever.dataset_reader
+        gold_ans = None
         if ds_reader.output_column:
             gold_ans = ds_reader.dataset['test'][ds_reader.output_column]
-            prompt_list = list(zip(prompt_list, gold_ans))
 
         # Create tmp json file for saving intermediate results and future
         # resuming
-        index = 0
         tmp_jsonl_filename = Path('tmp_' + output_json_filename).with_suffix(
             '.jsonl').name
         tmp_jsonl_filepath = Path(output_json_filepath) / tmp_jsonl_filename
         tmp_result_dict = output_handler.restore_from_jsonl(
             output_json_filepath, tmp_jsonl_filename)
-        index = len(tmp_result_dict)
 
         # 4. Wrap prompts with Dataloader
         logger.info('Starting build dataloader')
-        dataloader = self.get_dataloader(prompt_list[index:], self.batch_size)
+        dataloader = self._get_pending_dataloader(prompt_list, tmp_result_dict,
+                                                  self.batch_size)
 
         # 5. Inference for prompts in each batch
         logger.info('Starting inference process...')
@@ -138,12 +137,12 @@ class GenInferencer(BaseInferencer):
         start_time_stamp = time.time()
         num_sample = 0
         first_dump = True
-        for datum in tqdm(dataloader, disable=not self.is_main_process):
-            if ds_reader.output_column:
-                entry, golds = list(zip(*datum))
+        for indices in tqdm(dataloader, disable=not self.is_main_process):
+            entry = [prompt_list[i] for i in indices]
+            if gold_ans is not None:
+                golds = [gold_ans[i] for i in indices]
             else:
-                entry = datum
-                golds = [None for _ in range(len(entry))]
+                golds = [None] * len(indices)
             # 5-1. Inference with local model
             extra_gen_kwargs = {}
             sig = inspect.signature(self.model.generate)
@@ -193,6 +192,7 @@ class GenInferencer(BaseInferencer):
             for batch_idx, (prompt, prediction, gold) in enumerate(
                     zip(parsed_entries, batched(generated,
                                                 num_return_sequences), golds)):
+                index = indices[batch_idx]
                 if num_return_sequences == 1:
                     prediction = prediction[0]
 
@@ -239,14 +239,15 @@ class GenInferencer(BaseInferencer):
                                                 prediction,
                                                 index,
                                                 gold=gold)
-                index = index + 1
 
             # 5-4. Save intermediate results
-            if (self.save_every is not None and index % self.save_every == 0
+            completed = len(output_handler.results_dict)
+            if (self.save_every is not None
+                    and completed % self.save_every == 0
                     and self.is_main_process):
                 output_handler.write_to_jsonl(output_json_filepath,
                                               tmp_jsonl_filename)
-            num_sample += len(datum)
+            num_sample += len(indices)
 
         end_time_stamp = time.time()
 
@@ -274,8 +275,8 @@ class GenInferencer(BaseInferencer):
                 f.write(json.dumps(time_dict) + '\n')
 
         return [
-            sample['prediction']
-            for sample in output_handler.results_dict.values()
+            output_handler.results_dict[str(i)]['prediction']
+            for i in range(len(prompt_list))
         ]
 
     def _compute_multiround_input_lengths(self, chat: List) -> List[int]:
