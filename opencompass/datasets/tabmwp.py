@@ -127,7 +127,7 @@ def extract_prediction(output, options=None, option_inds='ABCDEFGH'):
         patterns = [
             r'^\(([A-Za-z])\)$',  # "(b)", "(B)"
             r'^([A-Za-z])$',  # "b", "B"
-            r'^([A-Za-z])[.):] ',  # "B. blue sky"
+            r'^([A-Za-z])[^\w\n] ',  # "B. blue sky", "B, because ..."
             r'[Tt]he answer is ([a-z])$',
             r'[Tt]he answer is ([A-Z])\b',  # "The answer is B"
             r'^\(([A-Za-z])\) [\s\S]+$',  # "(A) XXXXX"

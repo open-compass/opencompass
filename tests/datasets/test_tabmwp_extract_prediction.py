@@ -85,3 +85,8 @@ def test_answer_text_is_not_a_choice_letter():
 def test_exact_answer_before_partial_word_overlap():
     options = ['1 hour and 30 minutes', '30 minutes']
     assert EXTRACT('The answer is 30 minutes.', options) == '30 minutes'
+
+
+def test_leading_label_with_punctuation():
+    assert EXTRACT('B, because I counted the rows.', OPTIONS) == 'blue sky'
+    assert EXTRACT('B- The correct option.', OPTIONS) == 'blue sky'
