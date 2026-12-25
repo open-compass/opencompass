@@ -256,7 +256,7 @@ class LCEvaluator(BaseEvaluator):
                 code = code[1:]
             if code.endswith("'"):
                 code = code[:-1]
-            code = code.replace('\\', '')
+            code = code.replace('\\_', '_')
 
             processed_blocks.append(code)
 
