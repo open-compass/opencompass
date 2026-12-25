@@ -1,4 +1,6 @@
+import ast
 import json
+import operator
 import os
 import re
 
@@ -498,6 +500,42 @@ def method_5(response_text, answer):
     return response_text == answer
 
 
+_SAFE_BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+}
+_SAFE_UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def _safe_eval_arithmetic(expr):
+    """Safely evaluate a basic arithmetic expression without eval()."""
+
+    def _eval_node(node):
+        if isinstance(node, ast.Expression):
+            return _eval_node(node.body)
+        if isinstance(node, ast.Constant) and isinstance(
+                node.value, (int, float)) and not isinstance(
+                    node.value, bool):
+            return node.value
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_UNARY_OPS:
+            return _SAFE_UNARY_OPS[type(node.op)](_eval_node(node.operand))
+        if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_BIN_OPS:
+            left = _eval_node(node.left)
+            right = _eval_node(node.right)
+            return _SAFE_BIN_OPS[type(node.op)](left, right)
+        raise ValueError(f'Unsupported expression node: {type(node).__name__}')
+
+    tree = ast.parse(expr.strip(), mode='eval')
+    return _eval_node(tree)
+
+
 def method_9(response_text, answer):
     response_text = response_text.replace('×', '*').replace('−', '-')
     answer = answer.replace('×', '*').replace('−', '-')
@@ -513,7 +551,7 @@ def method_9(response_text, answer):
     expected_result = int(match.group(1))
     try:
         left_side = response_text.split('=')[0]
-        result = eval(left_side)
+        result = _safe_eval_arithmetic(left_side)
     except Exception as e:
         print(f'Error during evaluation: {e}')
         return False
@@ -529,7 +567,7 @@ def method_10(response_text, answer):
     if response_ops != answer_ops:
         return False
     try:
-        result = eval(response_text)
+        result = _safe_eval_arithmetic(response_text)
     except Exception as e:
         print(f'Error during evaluation: {e}')
         return False
