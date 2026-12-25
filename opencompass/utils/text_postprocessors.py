@@ -3,14 +3,38 @@ from typing import Callable, Optional, Union
 
 from opencompass.registry import TEXT_POSTPROCESSORS
 
+# A thousands separator, another period or comma between two digits, a minus
+# sign in front of a number, or any other punctuation mark.
+_PUNCTUATION = re.compile(r'(?P<thousands>(?<=\d),(?=\d{3}(?!\d)))'
+                          r'|(?P<inner>(?<=\d)[.,](?=\d))'
+                          r'|(?P<minus>(?<![\w.,\-\u2212])[\-\u2212](?=\d))'
+                          r'|[^\w\s]')
+
+
+def _remove_punctuation(text: str) -> str:
+    """Remove punctuation, but not the parts of a number that change its
+    value: '1,000' reads '1000', while '3.62', '36.2', '362' and '-3.62' stay
+    different."""
+
+    def keep_number_parts(match: re.Match) -> str:
+        if match.group('inner'):
+            return match.group('inner')
+        if match.group('minus'):
+            return '-'
+        return ''
+
+    return _PUNCTUATION.sub(keep_number_parts, text)
+
 
 @TEXT_POSTPROCESSORS.register_module('general')
 def general_postprocess(text: str) -> str:
-    # Cut off the first newline, period, or comma
-    truncated_text = re.split(r'[\n.,]', text, 1)[0]
+    # Cut off the first newline, period, or comma. A period or comma between
+    # two digits is part of a number (1,000 or 3.14), not the end of a clause.
+    truncated_text = re.split(r'\n|(?<!\d)[.,]|[.,](?!\d)', text,
+                              maxsplit=1)[0]
 
-    # Remove punctuation
-    no_punctuation = re.sub(r'[^\w\s]', '', truncated_text)
+    # Remove punctuation, keeping decimal points and minus signs
+    no_punctuation = _remove_punctuation(truncated_text)
 
     # Remove article
     no_articles = re.sub(r'\b(a|an|the)\b',

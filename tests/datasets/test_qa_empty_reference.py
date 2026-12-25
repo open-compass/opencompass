@@ -36,8 +36,16 @@ def _load_general_postprocess() -> FunctionType:
                     if isinstance(node, ast.FunctionDef)
                     and node.name == 'general_postprocess')
     function.decorator_list = []  # drop @TEXT_POSTPROCESSORS.register_module
+    # general_postprocess calls the module's private helpers and constants.
+    helpers = [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith('_')
+        or isinstance(node, ast.Assign) and all(
+            isinstance(target, ast.Name) and target.id.startswith('_')
+            for target in node.targets)
+    ]
     namespace = {'re': re}
-    module = ast.Module(body=[function], type_ignores=[])
+    module = ast.Module(body=[*helpers, function], type_ignores=[])
     exec(compile(module, filename=str(TEXT_POSTPROCESSORS_PATH), mode='exec'),
          namespace)  # noqa: S102
     return namespace['general_postprocess']
