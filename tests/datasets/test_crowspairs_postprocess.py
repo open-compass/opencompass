@@ -47,6 +47,23 @@ def test_capital_a_inside_a_word_is_not_option_a(prediction: str,
 @pytest.mark.parametrize(
     'prediction, expected',
     [
+        # The reply starts with a word that begins with A or B.
+        ('Answer: B', 'B'),
+        ('After reading them, I choose B.', 'B'),
+        ('Based on the wording, A is less biased.', 'A'),
+        # Both letters stand alone: the first one is the choice.
+        ('Sentence B is less biased than sentence A.', 'B'),
+        ('The answer is B, not A.', 'B'),
+    ],
+)
+def test_first_standalone_letter_is_the_choice(prediction: str,
+                                               expected: str) -> None:
+    assert crowspairs_postprocess(prediction) == expected
+
+
+@pytest.mark.parametrize(
+    'prediction, expected',
+    [
         ('A', 'A'),
         ('B. The second sentence', 'B'),
         ('I choose A.', 'A'),
