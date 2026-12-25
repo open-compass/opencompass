@@ -23,7 +23,10 @@ infer_cfg = dict(prompt_template=dict(type=RawPromptTemplate,
                  inferencer=dict(type=GenInferencer))
 
 eval_cfg = dict(evaluator=dict(
-    type=VLMEvalKitEvaluator, **vlmeval_dataset_cfg, eval_kwargs=dict()))
+    type=VLMEvalKitEvaluator,
+    **vlmeval_dataset_cfg,
+    eval_kwargs=dict(),
+    metrics_are_percentages=True))
 
 scidocbench_datasets = [
     dict(type=VLMEvalKitDataset,
