@@ -65,24 +65,37 @@ def extract_boxed_answer(pred_str, strip_double_curly_brace=False):
     return answer
 
 
+# A number written with thousands separators: "1,000", "1{,}000,000",
+# "1{,}000.5". The separator sits between a 1-3 digit head and 3-digit groups.
+_THOUSANDS_GROUP = r'(?<=\d)(?:\{,\}|,)(?=\d{3}(?!\d))'
+
+
 def normalize_final_answer(final_answer: str) -> str:
     """Normalize a final answer to a quantitative reasoning question."""
     # final_answer = final_answer.split('=')[-1]
+    # ";" marks a list separator ("100 and 200"), so a list can never collapse
+    # into the concatenated digits of its items.
     SUBSTITUTIONS = [('an ', ''), ('a ', ''), ('.$', '$'), ('\\$', ''),
                      (r'\ ', ''), (' ', ''), ('mbox', 'text'),
-                     (',\\text{and}', ','), ('\\text{and}', ','),
-                     ('\\text{m}', '\\text{}'), ('\\le', '<')]
+                     (',\\text{and}', ';'), ('\\text{and}', ';'),
+                     ('\\text{m}', '\\text{}')]
     REMOVED_EXPRESSIONS = [
         'square', 'ways', 'integers', 'dollars', 'mph', 'inches', 'ft',
         'hours', 'km', 'units', '\\ldots', 'sue', 'points', 'feet', 'minutes',
         'digits', 'cents', 'degrees', 'cm', 'gm', 'pounds', 'meters', 'meals',
         'edges', 'students', 'childrentickets', 'multiples', '\\text{s}',
         '\\text{.}', '\\text{\ns}', '\\text{}^2', '\\text{}^3', '\\text{\n}',
-        '\\text{}', r'\mathrm{th}', r'^\circ', r'^{\circ}', r'\;', r',\!',
-        '{,}', '"', '\\dots', '\n', '\r', '\f'
+        '\\text{}', r'\mathrm{th}', r'^\circ', r'^{\circ}', r'\;', r',\!', '"',
+        '\\dots', '\n', '\r', '\f'
     ]
     for before, after in SUBSTITUTIONS:
         final_answer = final_answer.replace(before, after)
+    # "and" joins list items, so it becomes the explicit list marker ";".
+    # "100 and 200" is the list "100;200", never the number 100200.
+    final_answer = re.sub(r'(?<![A-Za-z])and(?![A-Za-z])', ';', final_answer)
+    # \le and \leq both mean "less than or equal", so they cannot be turned
+    # into "<": that made strict and non-strict inequalities compare equal.
+    final_answer = re.sub(r'\\le(?:q)?(?![a-zA-Z])', '<=', final_answer)
     for expr in REMOVED_EXPRESSIONS:
         final_answer = final_answer.replace(expr, '')
 
@@ -121,9 +134,16 @@ def normalize_final_answer(final_answer: str) -> str:
     final_answer = re.sub(r'(sqrt)([^{])', 'sqrt{\\2}', final_answer)
     final_answer = final_answer.replace('$', '')
 
-    # Normalize 100,000 -> 100000
-    if final_answer.replace(',', '').isdigit():
-        final_answer = final_answer.replace(',', '')
+    # Thousands separators belong to the number, so they fold into its digits:
+    # "1,600", "12,345" and "1{,}000,000" become 1600, 12345 and 1000000.
+    # This runs after the LaTeX wrapping is removed, so "$1,000$" and
+    # "\boxed{1,600}" normalize exactly like the bare number. Doing it in one
+    # place also keeps the function idempotent: its output never carries a
+    # thousands separator that a second pass could collapse again.
+    final_answer = re.sub(_THOUSANDS_GROUP, '', final_answer)
+    # A comma that is not a thousands separator joins list items, so mark it
+    # ";" to keep a list distinct from the number without commas.
+    final_answer = final_answer.replace('{,}', ',').replace(',', ';')
 
     return final_answer
 
@@ -343,10 +363,13 @@ class MATHEvaluator(BaseEvaluator):
         if string[0] == '.':
             string = '0' + string
 
-        # to consider: get rid of e.g. "k = " or "q = " at beginning
+        # to consider: get rid of e.g. "k = " or "q = " at beginning.
+        # Only a genuine assignment: in "x<=3" the "=" belongs to the
+        # comparison, so stripping "x<" would turn it into "3".
         if len(string.split('=')) == 2:
-            if len(string.split('=')[0]) <= 2:
-                string = string.split('=')[1]
+            left, right = string.split('=')
+            if len(left) <= 2 and not left.strip().endswith(('<', '>', '!')):
+                string = right
 
         # fix sqrt3 --> sqrt{3}
         string = self._fix_sqrt(string)
@@ -419,7 +442,7 @@ class MATHEvaluator(BaseEvaluator):
         string = string.replace('{.', '{0.')
 
         # cdot
-        string = string.replace('\\cdot', '')
+        string = re.sub(r'\\cdot(?![a-zA-Z])', '*', string)
 
         # inf
         string = string.replace('infinity', '\\infty')
@@ -427,8 +450,8 @@ class MATHEvaluator(BaseEvaluator):
             string = string.replace('inf', '\\infty')
         string = string.replace('+\\inity', '\\infty')
 
-        # and
-        string = string.replace('and', '')
+        # "and" is handled by normalize_final_answer, which turns it into the
+        # list marker ";" rather than a thousands separator.
         string = string.replace('\\mathbf', '')
 
         # use regex to remove \mbox{...}
@@ -452,10 +475,13 @@ class MATHEvaluator(BaseEvaluator):
         if string[0] == '.':
             string = '0' + string
 
-        # to consider: get rid of e.g. "k = " or "q = " at beginning
+        # to consider: get rid of e.g. "k = " or "q = " at beginning.
+        # Only a genuine assignment: in "x<=3" the "=" belongs to the
+        # comparison, so stripping "x<" would turn it into "3".
         if len(string.split('=')) == 2:
-            if len(string.split('=')[0]) <= 2:
-                string = string.split('=')[1]
+            left, right = string.split('=')
+            if len(left) <= 2 and not left.strip().endswith(('<', '>', '!')):
+                string = right
 
         string = self._fix_sqrt_v2(string)
         string = string.replace(' ', '')
