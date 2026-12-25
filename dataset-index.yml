@@ -1582,3 +1582,9 @@
     paper: ''
     configpath: ''
     configpath_llmjudge: opencompass/configs/datasets/ScholarQA_QASA/scholarqa_qasa_llmjudge_gen.py
+- workgrade:
+    name: Workgrade Changing Instructions
+    category: Instruction Following
+    paper: https://workgrade.org/research/
+    configpath: opencompass/configs/datasets/workgrade/workgrade_rawprompt_gen.py
+    configpath_llmjudge: ''
