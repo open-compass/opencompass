@@ -5,7 +5,8 @@ import unittest
 
 from opencompass.utils.manifest import (compute_config_hash, sanitize_config,
                                         strip_secrets)
-from opencompass.utils.prediction import (GenerationResult, build_details,
+from opencompass.utils.prediction import (GenerationResult, build_dataset_meta,
+                                          build_details, build_model_meta,
                                           build_prediction_meta,
                                           build_record_from_generation_result,
                                           build_sample_record, compute_cost,
@@ -187,6 +188,43 @@ class TestPredictionLoader(unittest.TestCase):
         path = os.path.join(self.dir, 'ds.json')
         _write_json(path, {'0': {'prediction': 'x'}})
         self.assertTrue(prediction_file_hash(path).startswith('sha256:'))
+
+
+class TestBuildMeta(unittest.TestCase):
+
+    def test_dataset_meta_keeps_full_sanitized_config(self):
+        cfg = {
+            'abbr': 'ds',
+            'type': 'opencompass.datasets.CustomDataset',
+            'path': 'opencompass/ds',
+            'reader_cfg': {'input_columns': ['q'], 'output_column': 'a'},
+            'infer_cfg': {'inferencer': {'type': 'GenInferencer'}},
+            'eval_cfg': {'evaluator': {
+                'type': 'JudgeEvaluator',
+                'judge_cfg': {'key': 'sk-secret', 'model': 'judge'},
+            }},
+            'extra_field': 'kept',
+        }
+        meta = build_dataset_meta(cfg, num_samples=3)
+        self.assertEqual(meta['num_samples'], 3)
+        self.assertEqual(meta['config']['extra_field'], 'kept')
+        self.assertIn('eval_cfg', meta['config'])
+        self.assertEqual(meta['config']['eval_cfg']['evaluator']
+                         ['judge_cfg']['key'], '***')
+        self.assertIsInstance(meta['infer_cfg'], dict)
+        self.assertIn('eval_cfg', meta)
+        self.assertEqual(meta['eval_cfg']['evaluator']['judge_cfg']['key'],
+                         '***')
+
+    def test_model_meta_keeps_full_sanitized_config(self):
+        cfg = {
+            'abbr': 'm', 'type': 'T', 'path': 'p', 'key': 'sk-secret',
+            'max_out_len': 128, 'extra': {'api_key': 'k', 'foo': 1},
+        }
+        meta = build_model_meta(cfg)
+        self.assertEqual(meta['config']['extra']['api_key'], '***')
+        self.assertEqual(meta['config']['extra']['foo'], 1)
+        self.assertEqual(meta['config']['abbr'], 'm')
 
 
 class TestHashesAndDetails(unittest.TestCase):

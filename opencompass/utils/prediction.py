@@ -1046,14 +1046,16 @@ def build_dataset_meta(dataset_cfg: Any,
     cfg = dataset_cfg if isinstance(dataset_cfg, dict) else {}
     infer_cfg = cfg.get('infer_cfg')
     reader_cfg = cfg.get('reader_cfg')
+    eval_cfg = cfg.get('eval_cfg')
     return {
         'abbr': _abbr_from_cfg(cfg, 'dataset'),
         'type': _type_name(cfg),
         'path': cfg.get('path'),
         'num_samples': num_samples,
-        'reader_cfg': serialize_value(reader_cfg) if reader_cfg else None,
-        'infer_cfg': json.dumps(serialize_value(infer_cfg),
-                                ensure_ascii=False) if infer_cfg else None,
+        'config': sanitize_config(cfg),
+        'reader_cfg': sanitize_config(reader_cfg) if reader_cfg else None,
+        'infer_cfg': sanitize_config(infer_cfg) if infer_cfg else None,
+        'eval_cfg': sanitize_config(eval_cfg) if eval_cfg else None,
     }
 
 
