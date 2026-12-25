@@ -82,7 +82,7 @@ GRADER_TEMPLATE = """
 
     Here is your task. Simply reply with either A or B. Don't apologize or correct yourself if there was a mistake; we are just trying to grade the answer.
 
-    <Original Question Begin>: {question}\n {options_str} \n<Original Question End>\n\n
+    <Original Question Begin>: {question}\nA. {A}\nB. {B}\nC. {C}\nD. {D}\n<Original Question End>\n\n
     <Gold Target Begin>: \n{answer}\n<Gold Target End>\n\n
     <Predicted Answer Begin>: \n{prediction}\n<Predicted End>\n\n
     Judging the correctness of candidates' answers:
