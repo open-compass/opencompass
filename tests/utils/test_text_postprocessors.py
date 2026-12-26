@@ -69,6 +69,18 @@ class TestTextPostprocessors(unittest.TestCase):
                     tp.first_option_postprocess(text, 'ABCD', cushion=False),
                     'B')
 
+    def test_first_option_postprocess_ignores_letters_inside_answer_phrases(
+            self):
+        cases = {
+            'The answer is Darwin.': '',
+            'The answer is Berlin.': '',
+            'ANSWER: B12': '',
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(tp.first_option_postprocess(text, 'ABCD'),
+                                 expected)
+
     def test_first_option_postprocess_controls_unchanged(self):
         cases = {
             'The answer is B.': 'B',
@@ -87,6 +99,7 @@ class TestTextPostprocessors(unittest.TestCase):
             'B': 'B',
             'A': 'A',
             '(C)': 'C',
+            'Answer: (B)': 'B',
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
