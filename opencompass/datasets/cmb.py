@@ -18,15 +18,19 @@ class CMBDataset(BaseDataset):
         with open(osp.join(path, 'val.json'), 'r', encoding='utf-8') as f:
             val_data = json.load(f)
         for d in val_data:
-            d['option_str'] = '\n'.join(
-                [f'{k}. {v}' for k, v in d['option'].items() if len(v) > 1])
+            d['option_str'] = '\n'.join([
+                f'{k}. {v}' for k, v in d['option'].items()
+                if isinstance(v, str) and v.strip()
+            ])
         val_dataset = Dataset.from_list(val_data)
 
         with open(osp.join(path, 'test.json'), 'r', encoding='utf-8') as f:
             test_data = json.load(f)
         for d in test_data:
-            d['option_str'] = '\n'.join(
-                [f'{k}. {v}' for k, v in d['option'].items() if len(v) > 1])
+            d['option_str'] = '\n'.join([
+                f'{k}. {v}' for k, v in d['option'].items()
+                if isinstance(v, str) and v.strip()
+            ])
             d['answer'] = 'NULL'
         test_dataset = Dataset.from_list(test_data)
 
