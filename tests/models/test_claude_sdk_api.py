@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from opencompass.models.claude_sdk_api import ClaudeSDK
 from opencompass.utils import get_logger
 from opencompass.utils.prompt import PromptList
+from opencompass.utils.text_postprocessors import extract_non_reasoning_content
 
 
 class TestClaudeSDK(unittest.TestCase):
@@ -240,6 +241,39 @@ class TestClaudeSDK(unittest.TestCase):
 
         self.assertEqual(model._generate('hello', max_out_len=64),
                          'Thinking process</think>Final answer')
+
+    @patch.dict('os.environ', {}, clear=True)
+    def test_generate_reasoning_only_appends_think_tag(self):
+        """Test non-streaming thinking-only output ends with think_tag."""
+        model, _, client = self.build_model(thinking={
+            'type': 'enabled',
+            'budget_tokens': 1024
+        })
+        client.messages.create.return_value = types.SimpleNamespace(content=[
+            types.SimpleNamespace(type='thinking', thinking='Thinking process')
+        ])
+
+        result = model._generate('hello', max_out_len=64)
+        self.assertEqual(result, 'Thinking process</think>')
+        self.assertEqual(extract_non_reasoning_content(result), '')
+
+    @patch.dict('os.environ', {}, clear=True)
+    def test_stream_reasoning_only_appends_think_tag(self):
+        """Test streaming thinking-only output ends with think_tag."""
+        model, _, client = self.build_model(stream=True)
+        client.messages.create.return_value = iter([
+            types.SimpleNamespace(type='message_start'),
+            types.SimpleNamespace(
+                type='content_block_delta',
+                delta=types.SimpleNamespace(type='thinking_delta',
+                                            thinking='Thinking process'),
+            ),
+            types.SimpleNamespace(type='message_stop'),
+        ])
+
+        result = model._generate('hello', max_out_len=64)
+        self.assertEqual(result, 'Thinking process</think>')
+        self.assertEqual(extract_non_reasoning_content(result), '')
 
     @patch.dict('os.environ', {}, clear=True)
     def test_claude_extra_kwargs_are_merged_into_request(self):

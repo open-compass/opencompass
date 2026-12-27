@@ -198,9 +198,7 @@ class GeminiSDK(BaseAPIModel):
                                  think_tag: str) -> str:
         """Join Gemini thought summary content with final text."""
         if thinking:
-            if text:
-                return thinking + think_tag + text
-            return thinking
+            return thinking + think_tag + text
         return text
 
     @classmethod
