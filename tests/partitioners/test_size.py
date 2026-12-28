@@ -77,6 +77,73 @@ class TestSizePartitioner(unittest.TestCase):
                 self.assertEqual(self.partitioner.get_cost(dataset_cfg),
                                  expected_cost)
 
+    def test_split_dataset_with_none_test_range(self):
+        """Test split_dataset handles None test_range."""
+        partitioner = SizePartitioner(
+            out_dir=self.temp_dir.name,
+            max_task_size=10000,
+            dataset_size_path=f'{self.temp_dir.name}/dataset_size.json')
+        partitioner._dataset_size = {'demo': 1000}
+
+        splits = partitioner.split_dataset(self._make_dataset_cfg(None))
+        self.assertEqual(len(splits), 2)
+        self.assertEqual(splits[0]['reader_cfg']['test_range'], '[0: 500]')
+        self.assertEqual(splits[1]['reader_cfg']['test_range'], '[500: 1000]')
+        total = sum(
+            partitioner._get_actual_size(s['reader_cfg']['test_range'], 1000)
+            for s in splits)
+        self.assertEqual(total, 1000)
+
+    def test_split_dataset_max_task_size_smaller_than_factor(self):
+        """Test split_dataset clamps step >= 1 when max_task_size < factor."""
+        partitioner = SizePartitioner(
+            out_dir=self.temp_dir.name,
+            max_task_size=10,
+            gen_task_coef=20,
+            dataset_size_path=f'{self.temp_dir.name}/dataset_size.json')
+        partitioner._dataset_size = {'demo': 3}
+
+        splits = partitioner.split_dataset(self._make_dataset_cfg(''))
+        self.assertEqual(len(splits), 3)
+        self.assertEqual([s['reader_cfg']['test_range'] for s in splits],
+                         ['[0: 1]', '[1: 2]', '[2: 3]'])
+
+    def test_split_dataset_empty_range(self):
+        """Test split_dataset returns empty list for zero-length test_range."""
+        splits = self.partitioner.split_dataset(
+            self._make_dataset_cfg('[0:0]'))
+        self.assertEqual(splits, [])
+
+    def test_partition_and_split_preserve_numeric_test_range(self):
+        """Test numeric test_range is preserved without slice corruption."""
+        partitioner = SizePartitioner(
+            out_dir=self.temp_dir.name,
+            max_task_size=1000,
+            dataset_size_path=f'{self.temp_dir.name}/dataset_size.json')
+        partitioner._dataset_size = {'demo': 1000}
+
+        for test_range in (100, 0.5):
+            with self.subTest(test_range=test_range):
+                dataset_cfg = self._make_dataset_cfg(test_range)
+                splits = partitioner.split_dataset(dataset_cfg)
+                self.assertEqual(len(splits), 1)
+                self.assertEqual(splits[0]['reader_cfg']['test_range'],
+                                 test_range)
+
+                tasks = partitioner.partition(
+                    model_dataset_combinations=[{
+                        'models': [ConfigDict({'abbr': 'm1'})],
+                        'datasets': [dataset_cfg],
+                    }],
+                    work_dir=self.temp_dir.name,
+                    out_dir=self.temp_dir.name,
+                )
+                self.assertEqual(len(tasks), 1)
+                task_ds = tasks[0]['datasets'][0][0]
+                self.assertEqual(task_ds['abbr'], 'demo')
+                self.assertEqual(task_ds['reader_cfg']['test_range'],
+                                 test_range)
+
 
 if __name__ == '__main__':
     unittest.main()

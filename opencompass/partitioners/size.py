@@ -98,7 +98,9 @@ class SizePartitioner(BasePartitioner):
                     if osp.exists(filename):
                         continue
                     dataset_size = self.get_cost(dataset)
-                    if dataset_size > self.max_task_size:
+                    test_range = dataset.reader_cfg.get('test_range')
+                    if (dataset_size > self.max_task_size
+                            and not isinstance(test_range, (int, float))):
                         root, ext = osp.splitext(filename)
                         dataset_splits = self.split_dataset(dataset)
                         for i, dataset_split in enumerate(dataset_splits):
@@ -146,18 +148,23 @@ class SizePartitioner(BasePartitioner):
 
     def split_dataset(self, dataset_cfg: ConfigDict) -> List[ConfigDict]:
         """Split dataset into several parts."""
+        test_range = dataset_cfg['reader_cfg'].get('test_range')
+        if isinstance(test_range, (int, float)):
+            return [copy.deepcopy(dataset_cfg)]
         dataset_size, num_repeats = self.get_cost(dataset_cfg,
                                                   get_raw_factors=True)
+        if dataset_size <= 0:
+            return []
         split_configs = []
         abbr = dataset_abbr_from_cfg(dataset_cfg)
-        step = self.max_task_size // num_repeats
+        step = max(1, self.max_task_size // num_repeats)
         # evenly distribute the task
         step = math.ceil(dataset_size / math.ceil(dataset_size / step))
+        base_range = test_range or ''
         for part, i in enumerate(range(0, dataset_size, step)):
             cfg = copy.deepcopy(dataset_cfg)
             cfg['abbr'] = abbr + f'_{part}'
-            test_range = cfg['reader_cfg'].get('test_range', '')
-            cfg['reader_cfg']['test_range'] = f'{test_range}[{i}: {i + step}]'
+            cfg['reader_cfg']['test_range'] = f'{base_range}[{i}: {i + step}]'
             split_configs.append(cfg)
         return split_configs
 
