@@ -18,6 +18,9 @@ class DatasetReader:
     """In-conext Learning Dataset Reader Class Generate an DatasetReader
     instance through 'dataset'.
 
+    Train and test ranges apply independently to the original splits, even
+    when both use the same source split.
+
     Attributes:
         dataset (:obj:`Dataset` or :obj:`DatasetDict`): The dataset to be read.
         input_columns (:obj:`List[str]` or :obj:`str`): A list of column names
@@ -89,12 +92,12 @@ class DatasetReader:
                 'test': self.dataset
             })
 
-        # Normalize the dataset so that it has only "train" and "test" splits.
-        for origin_split, mapped_split, split_range in [[
-                train_split, 'train', train_range
-        ], [test_split, 'test', test_range]]:
-            self.dataset[mapped_split] = load_partial_dataset(
-                self.dataset[origin_split], size=split_range)
+        # Resolve both sources before either alias can overwrite a split.
+        train_data = self.dataset[train_split]
+        test_data = self.dataset[test_split]
+        self.dataset['train'] = load_partial_dataset(train_data,
+                                                     size=train_range)
+        self.dataset['test'] = load_partial_dataset(test_data, size=test_range)
 
     def generate_input_field_prompt(self, entry: Dict) -> str:
         """Generate a prompt for the input field based on the provided
