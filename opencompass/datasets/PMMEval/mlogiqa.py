@@ -103,24 +103,24 @@ class PMMEvalMLogiQAEvaluator(BaseEvaluator):
 
         for (pred, lang), ref in zip(predictions, references):
             answer = chr(int(ref) + 65)
-            pred = extract_choice(pred, lang)
+            choice = extract_choice(pred, lang)
             acc = 0
             failed_strict = 0
             failed = 1
-            if pred is not None:
+            if choice is not None:
                 failed = 0
-                if answer.lower() == pred.lower():
+                if answer.lower() == choice.lower():
                     acc = 1
                 else:
                     acc = 0
             else:
-                pred_fuzzy = extract_choice_fuzzy(pred)
-                if pred_fuzzy is None:
+                choice = extract_choice_fuzzy(pred)
+                if choice is None:
                     acc = 0
                     failed_strict = 1
                 else:
                     failed_strict = 0
-                    if answer.lower() == pred_fuzzy.lower():
+                    if answer.lower() == choice.lower():
                         acc = 1
                     else:
                         acc = 0
@@ -133,7 +133,7 @@ class PMMEvalMLogiQAEvaluator(BaseEvaluator):
                 'failed_strict':
                 float(failed_strict),
                 'extracted_answer':
-                pred if pred else 'no answer',
+                choice if choice else 'no answer',
             })
 
         final_result = {
