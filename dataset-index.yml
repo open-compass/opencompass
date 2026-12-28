@@ -1497,6 +1497,12 @@
     paper: https://arxiv.org/abs/2503.13399
     configpath: opencompass/configs/datasets/MicroVQA/MicroVQA_vlmevalkit_gen.py
     configpath_llmjudge: ''
+- acvbench:
+    name: ACV-Bench
+    category: Multimodal / Counting & False-Premise VQA
+    paper: https://huggingface.co/datasets/yuntian-cong/acv-bench
+    configpath: opencompass/configs/datasets/ACVBench/ACVBench_vlmevalkit_gen.py
+    configpath_llmjudge: ''
 - sfe:
     name: SFE (Scientists' First Exam)
     category: Multimodal / Science
