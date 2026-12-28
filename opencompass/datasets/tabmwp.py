@@ -104,6 +104,8 @@ def score_string_similarity(str1, str2):
 
 
 def extract_prediction(output, options=None, option_inds='ABCDEFGH'):
+    if options:
+        output = output.strip()
 
     # $\\frac{16}{95}$ -> 16/95
     output = re.sub(r'\$?\\frac\{([\d\.\,\-]+)\}\{([\d\.\,]+)\}\$?', r'\1/\2',
@@ -115,13 +117,21 @@ def extract_prediction(output, options=None, option_inds='ABCDEFGH'):
 
     # Multi-choice questions
     if options:
+        # The dataset's answer templates use the option text itself.
+        match = re.search(r'[Tt]he answer is (.+)', output)
+        if match:
+            answer = match[1].partition('. BECAUSE:')[0].strip()
+            if answer in options:
+                return answer
+
         patterns = [
             r'^\(([A-Za-z])\)$',  # "(b)", "(B)"
             r'^([A-Za-z])$',  # "b", "B"
-            r'^([A-Za-z]). ',  # "b", "B"
-            r'[Tt]he answer is ([A-Z])',  # "The answer is B"
+            r'^([A-Za-z])[^\w\n] ',  # "B. blue sky", "B, because ..."
+            r'[Tt]he answer is ([a-z])$',
+            r'[Tt]he answer is ([A-Z])\b',  # "The answer is B"
             r'^\(([A-Za-z])\) [\s\S]+$',  # "(A) XXXXX"
-            r'[Tt]he answer is \(([A-Za-z])\) [\s\S]+$'
+            r'[Tt]he answer is \(([A-Za-z])\)(?!\w)'
         ]
 
         # have "X" in the output
