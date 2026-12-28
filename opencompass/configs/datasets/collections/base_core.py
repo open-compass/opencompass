@@ -11,9 +11,9 @@ with read_base():
     from ..winogrande.winogrande_5shot_ll_252f01 import winogrande_datasets
     from ..hellaswag.hellaswag_10shot_ppl_59c85e import hellaswag_datasets
     from ..bbh.bbh_gen_98fba6 import bbh_datasets
-    from ..gsm8k.gsm8k_gen_ee684f import gsm8k_datasets
+    from ..gsm8k.gsm8k_gen_4729b1 import gsm8k_datasets
     from ..math.math_evaluatorv2_gen_2f4a71 import math_datasets
-    from ..TheoremQA.TheoremQA_post_v2_gen_2c2583 import TheoremQA_datasets
+    from ..TheoremQA.ThroremQA_0shot_cot_gen_8acdf7 import TheoremQA_datasets
     from ..humaneval.deprecated_humaneval_gen_d2537e import humaneval_datasets
     from ..mbpp.deprecated_sanitized_mbpp_gen_cb43ef import sanitized_mbpp_datasets
 

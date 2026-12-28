@@ -3,7 +3,7 @@ from mmengine.config import read_base
 with read_base():
     from ..mmlu.mmlu_ppl_ac766d import mmlu_datasets
     from ..ceval.ceval_ppl_578f8d import ceval_datasets
-    from ..agieval.agieval_mixed_713d14 import agieval_datasets
+    from ..agieval.agieval_mixed_aa19a9 import agieval_datasets
     from ..GaokaoBench.GaokaoBench_mixed_9af5ee import GaokaoBench_datasets
     from ..bbh.bbh_gen_5b92b0 import bbh_datasets
     from ..humaneval.humaneval_gen_8e312c import humaneval_datasets
@@ -36,10 +36,10 @@ with read_base():
     from ..SuperGLUE_WSC.SuperGLUE_WSC_ppl_003529 import WSC_datasets
     from ..race.race_ppl_a138cd import race_datasets
     from ..Xsum.Xsum_gen_31397e import Xsum_datasets
-    from ..gsm8k.gsm8k_gen_1d7fe4 import gsm8k_datasets
+    from ..gsm8k.gsm8k_gen_c141cc import gsm8k_datasets
     from ..summedits.summedits_ppl_1fbeb6 import summedits_datasets
     from ..math.math_gen_265cce import math_datasets
-    from ..TheoremQA.TheoremQA_gen_ef26ca import TheoremQA_datasets
+    from ..TheoremQA.ThroremQA_0shot_cot_gen_8acdf7 import TheoremQA_datasets
     from ..hellaswag.hellaswag_ppl_47bff9 import hellaswag_datasets
     from ..ARC_e.ARC_e_ppl_a450bd import ARC_e_datasets
     from ..ARC_c.ARC_c_ppl_a450bd import ARC_c_datasets
@@ -51,6 +51,6 @@ with read_base():
     from ..obqa.obqa_ppl_c7c154 import obqa_datasets
     from ..nq.nq_gen_c788f6 import nq_datasets
     from ..triviaqa.triviaqa_gen_2121ce import triviaqa_datasets
-    from ..flores.flores_gen_806ede import flores_datasets
+    from ..flores.flores_gen_a4d080 import flores_datasets
 
 datasets = sum((v for k, v in locals().items() if k.endswith('_datasets')), [])

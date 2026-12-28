@@ -6,7 +6,7 @@ with read_base():
     # choose a list of datasets
     from opencompass.configs.datasets.ceval.ceval_gen_5f30c7 import \
         ceval_datasets
-    from opencompass.configs.datasets.gsm8k.gsm8k_gen_1d7fe4 import \
+    from opencompass.configs.datasets.gsm8k.gsm8k_gen_c141cc import \
         gsm8k_datasets
     from opencompass.configs.datasets.humaneval.humaneval_gen_8e312c import \
         humaneval_datasets
