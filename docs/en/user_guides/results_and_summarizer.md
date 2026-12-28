@@ -145,7 +145,7 @@ summarizer = dict(
 - `weights={'demo_gsm8k': 1, 'another_dataset': 2}` computes the weighted average as `Σ(w·x) / Σw` under the metric name `weighted_average`;
 - `sum=True` computes the sum of subset scores;
 - `std=True` computes the population standard deviation;
-- `harmonic_mean=True` computes the harmonic mean and requires all scores to be greater than zero.
+- `harmonic_mean=True` computes the adjusted harmonic mean used by BBEH: 1 is added to every score before taking the harmonic mean, so zero scores are allowed. Scores are expected on a 0-100 scale; use `transforms` to convert 0-1 scores first.
 
 `transforms` applies a separate transformation to each subset score before aggregation. Each key is a subset `abbr`, and each value is an expression in which `x` represents that subset's original score. This supports percentage conversion and more complex expressions such as `'max((3 - x) / 3, 0) * 100'`. Transformations affect only the summary calculation and do not modify the original metrics in `results/`.
 

@@ -144,7 +144,7 @@ summarizer = dict(
 - `weights={'demo_gsm8k': 1, 'another_dataset': 2}` 按 `Σ(w·x) / Σw` 计算加权平均，聚合指标名为 `weighted_average`；
 - `sum=True` 计算各子集分数之和；
 - `std=True` 计算总体标准差；
-- `harmonic_mean=True` 计算调和平均，只适用于大于 0 的分数。
+- `harmonic_mean=True` 计算 BBEH 使用的调整调和平均：先将每个分数加 1 再取调和平均，因此允许分数为 0。分数应为百分制（0-100），0-1 的分数请先用 `transforms` 转换。
 
 `transforms` 用于在聚合前分别转换子集分数。键为子集 `abbr`，值为计算表达式，其中 `x` 表示该子集的原始分数。可用于百分制转换，或例如 `'max((3 - x) / 3, 0) * 100'` 的复杂表达式转化。转换只影响汇总计算，不会修改 `results/` 中的原始指标。
 
