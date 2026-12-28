@@ -122,7 +122,8 @@ class MultiModelSummarizer:
         self.models_summary_group_metrics = {}
         self.table = self.load()
 
-    def load( self ):  # noqa
+    def load(self):
+        """Match scores by metric name across models, including group inputs."""
         model_cfgs = self.cfg['models']
         dataset_cfgs = self.cfg['datasets']
         work_dir = self.cfg['work_dir']
@@ -147,30 +148,21 @@ class MultiModelSummarizer:
                 if 'error' in result:
                     self.logger.debug(f'error in {model_abbr} {dataset_abbr} {result["error"]}')
                     continue
-                else:
-                    parsed_results[model_abbr][dataset_abbr] = []
-                    dataset_metrics[dataset_abbr] = []
-                    for metric, score in result.items():
-                        if metric not in METRIC_BLACKLIST and isinstance(score, (int, float)):
-                            parsed_results[model_abbr][dataset_abbr].append(score)
-                            dataset_metrics[dataset_abbr].append(metric)
-                        else:
-                            continue
-                    if len(parsed_results[model_abbr][dataset_abbr]) == 0:
-                        self.logger.warning(f'unknown result format: {result}, continue')
-                        del parsed_results[model_abbr][dataset_abbr]
-                        del dataset_metrics[dataset_abbr]
-                        continue
-                    indice = sorted(
-                        list(range(len(dataset_metrics[dataset_abbr]))),
-                        key=lambda i: (
-                            METRIC_WHITELIST.index(dataset_metrics[dataset_abbr][i])
-                            if dataset_metrics[dataset_abbr][i] in METRIC_WHITELIST
-                            else len(METRIC_WHITELIST)
-                        )
-                    )
-                    parsed_results[model_abbr][dataset_abbr] = [parsed_results[model_abbr][dataset_abbr][i] for i in indice]
-                    dataset_metrics[dataset_abbr] = [dataset_metrics[dataset_abbr][i] for i in indice]
+                scores = {
+                    metric: score for metric, score in result.items()
+                    if metric not in METRIC_BLACKLIST and isinstance(score, (int, float))
+                }
+                if not scores:
+                    self.logger.warning(f'unknown result format: {result}, continue')
+                    continue
+                parsed_results[model_abbr][dataset_abbr] = scores
+                metrics = dataset_metrics.setdefault(dataset_abbr, [])
+                metrics.extend(name for name in scores if name not in metrics)
+
+        # Prefer known metrics and keep other names in first-seen order.
+        priority = {name: i for i, name in enumerate(METRIC_WHITELIST)}
+        for metrics in dataset_metrics.values():
+            metrics.sort(key=lambda name: priority.get(name, len(priority)))
 
         # parse eval mode
         dataset_eval_mode = {}
@@ -195,8 +187,12 @@ class MultiModelSummarizer:
                 results = {}
                 eval_modes = []
                 for dataset_abbr in sg['subsets']:
-                    if dataset_abbr in parsed_results[model_abbr]:
-                        results[dataset_abbr] = parsed_results[model_abbr][dataset_abbr][0]
+                    scores = parsed_results[model_abbr].get(dataset_abbr)
+                    if not scores:
+                        continue
+                    primary = dataset_metrics[dataset_abbr][0]
+                    if primary in scores:
+                        results[dataset_abbr] = scores[primary]
                         eval_modes.append(dataset_eval_mode.get(dataset_abbr, 'unknown'))
                 summary_group_metrics[sg['name']] = results
                 if len(results) == len(sg['subsets']):
@@ -214,7 +210,7 @@ class MultiModelSummarizer:
 
                     # add to global results
                     raw_results[model_abbr][sg['name']] = results
-                    parsed_results[model_abbr][sg['name']] = [numerator / denominator]
+                    parsed_results[model_abbr][sg['name']] = {metric: results[metric]}
                     dataset_metrics[sg['name']] = [metric]
                     dataset_eval_mode[sg['name']] = eval_mode
                 elif len(results) == 0:
@@ -253,20 +249,15 @@ class MultiModelSummarizer:
                 table.append([dataset_abbr, '-', '-', '-'] + ['-'] * len(model_abbrs))
                 continue
             if metric is None:
-                index = 0
                 metric = dataset_metrics[dataset_abbr][0]
-            elif metric in dataset_metrics[dataset_abbr]:
-                index = dataset_metrics[dataset_abbr].index(metric)
-            else:
+            elif metric not in dataset_metrics[dataset_abbr]:
                 table.append([dataset_abbr, '-', '-', '-'] + ['-'] * len(model_abbrs))
                 continue
 
             row = [dataset_abbr, prompt_version.get(dataset_abbr, '-'), metric, dataset_eval_mode.get(dataset_abbr, '-')]
             for model_abbr in model_abbrs:
-                if dataset_abbr in parsed_results[model_abbr]:
-                    row.append('{:.02f}'.format(parsed_results[model_abbr][dataset_abbr][index]))
-                else:
-                    row.append('-')
+                score = parsed_results[model_abbr].get(dataset_abbr, {}).get(metric)
+                row.append(format_float(score) if score is not None else '-')
             table.append(row)
 
         self.models_summary_group_metrics[table[0][-1]] = summary_group_metrics
