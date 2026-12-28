@@ -46,10 +46,15 @@ def _load_general_postprocess() -> FunctionType:
 def _load_score(class_name: str, path: Path) -> FunctionType:
     """AST-load the ``score`` method of an evaluator as a plain function.
 
-    The method body only relies on ``general_postprocess`` and builtins, so we
-    rebuild it as a standalone function taking ``(predictions, references)``.
+    The method body only relies on ``general_postprocess``, the module's
+    private helper functions and builtins, so we rebuild it as a standalone
+    function taking ``(predictions, references)``.
     """
     tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+    helpers = [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith('_')
+    ]
     cls = next(node for node in tree.body
                if isinstance(node, ast.ClassDef) and node.name == class_name)
     method = next(node for node in cls.body
@@ -58,8 +63,8 @@ def _load_score(class_name: str, path: Path) -> FunctionType:
     # function ``def score(predictions, references)``.
     method.args.args = [a for a in method.args.args if a.arg != 'self']
     method.decorator_list = []
-    namespace = {'general_postprocess': _load_general_postprocess()}
-    module = ast.Module(body=[method], type_ignores=[])
+    namespace = {'general_postprocess': _load_general_postprocess(), 're': re}
+    module = ast.Module(body=[*helpers, method], type_ignores=[])
     exec(compile(module, filename=str(path), mode='exec'),
          namespace)  # noqa: S102
     return namespace['score']
