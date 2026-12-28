@@ -49,6 +49,11 @@ DATASETS_MAPPING = {
         "hf_id": None,
         "local": "./data/weddoo_bench/weddoo_bench_v1.jsonl",
     },
+    "opencompass/revops_metrics": {
+        "ms_id": None,
+        "hf_id": None,
+        "local": "./data/revops_metrics",
+    },
     "opencompass/S2-TOMG-Bench":{
         "ms_id": None,
         "hf_id": None,
