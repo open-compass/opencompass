@@ -33,11 +33,28 @@ def format_float(v):
     return f'{v:.2f}'
 
 
-def to_float(text: str):
+def to_float(text: str) -> Optional[float]:
+    """Keep real zero scores distinct from missing or non-finite values."""
     try:
-        return float(text)
+        score = float(text)
     except ValueError:
-        return 0
+        return None
+    return score if np.isfinite(score) else None
+
+
+def _valid_scores(row: List[str], meta_col_count: int):
+    for column in range(meta_col_count, len(row)):
+        score = to_float(row[column])
+        if score is not None:
+            yield column, score
+
+
+def _best_columns(row: List[str], meta_col_count: int) -> List[int]:
+    scores = dict(_valid_scores(row, meta_col_count))
+    if not scores:
+        return []
+    best = max(scores.values())
+    return [column for column, score in scores.items() if best - score < EPS]
 
 
 def is_section_row(row: List[str]) -> bool:
@@ -46,17 +63,16 @@ def is_section_row(row: List[str]) -> bool:
 
 
 def average_rows(name, rows: List[List[str]]) -> List[str]:
-    # name: col=0 的名字
+    """Average available scores per model, leaving empty columns unscored."""
     new_row = ['-'] * len(rows[0])
     new_row[0] = bold(name)
-
     all_accs = defaultdict(list)
     for row in rows:
-        for i, acc in enumerate(row[META_COL_COUNT:]):
-            all_accs[i].append(to_float(acc))
+        for column, score in _valid_scores(row, META_COL_COUNT):
+            all_accs[column].append(score)
 
-    for i, accs in enumerate(all_accs.values()):
-        new_row[META_COL_COUNT + i] = format_float(np.mean(accs))
+    for column, scores in all_accs.items():
+        new_row[column] = format_float(np.mean(scores))
     return new_row
 
 
@@ -75,23 +91,19 @@ def create_section_row(row_i: int, row: List[str], table) -> List[str]:
 def create_win_row(rows: List[List[str]]) -> List[str]:
     win_count = defaultdict(int)
     for row in rows:
-        all_scores = [to_float(_) for _ in row[META_COL_COUNT:]]
-        best_indeice = [i for i, s in enumerate(all_scores) if s > np.max(all_scores) - EPS]
-        for best_index in best_indeice:
-            win_count[best_index] += 1
+        for column in _best_columns(row, META_COL_COUNT):
+            win_count[column] += 1
     new_row = ['-'] * len(rows[0])
     new_row[0] = bold('Win Count')
-    for i, count in win_count.items():
-        new_row[META_COL_COUNT + i] = str(count)
+    for column, count in win_count.items():
+        new_row[column] = str(count)
     return new_row
 
 
 def highlight(row: List[str], meta_col_count: int = META_COL_COUNT) -> List[str]:
-    new_row = [_ for _ in row]
-    all_scores = [to_float(_) for _ in row[meta_col_count:]]
-    best_indeice = [i + meta_col_count for i, s in enumerate(all_scores) if s > np.max(all_scores) - EPS]
-    for best_index in best_indeice:
-        new_row[best_index] = green_bold(row[best_index])
+    new_row = row.copy()
+    for column in _best_columns(row, meta_col_count):
+        new_row[column] = green_bold(row[column])
     return new_row
 
 
