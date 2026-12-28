@@ -372,7 +372,7 @@ class AccwithDetailsEvaluator(BaseEvaluator):
         details = {}
         correct, total = 0, 0
         for index, (pred, ref) in enumerate(zip(predictions, references)):
-            is_correct = pred == ref
+            is_correct = str(pred) == str(ref)
             correct += is_correct
             details[str(index)] = {
                 'prompt': origin_prompt[index],
@@ -382,6 +382,7 @@ class AccwithDetailsEvaluator(BaseEvaluator):
             }
             total += 1
 
-        results = {'accuracy': correct / total * 100, 'details': details}
+        accuracy = correct / total * 100 if total else 0.0
+        results = {'accuracy': accuracy, 'details': details}
 
         return results
