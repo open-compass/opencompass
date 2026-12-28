@@ -1,4 +1,5 @@
 import re
+from collections import defaultdict
 
 from datasets import load_dataset
 
@@ -85,10 +86,11 @@ class ZebraLogicMCEvaluator(BaseEvaluator):
 class ZebraLogicGridEvaluator(BaseEvaluator):
     """Evaluator for ZebraLogic grid_mode.
 
-    Computes cell-level accuracy: what fraction of cells in the solution
-    table the model gets correct.  The expected reference format is a dict
-    or JSON-serialised dict with keys ``header`` (list of column names) and
-    ``rows`` (list of lists), matching the dataset ``solution`` field.
+    Cell accuracy is the fraction of correctly assigned attributes across
+    all grids. The supplied House numbers identify rows, not scored cells.
+    Only a unique row for a given house can earn credit for its attributes.
+    The reference is a dict or JSON-serialised dict with keys ``header`` and
+    ``rows``, matching the dataset ``solution`` field.
     """
 
     def score(self, predictions, references):
@@ -110,30 +112,32 @@ class ZebraLogicGridEvaluator(BaseEvaluator):
             if gold_rows is None:
                 continue
 
-            sample_total = sum(len(row) for row in gold_rows)
+            sample_total = sum(len(row[1:]) for row in gold_rows)
             sample_correct = 0
 
-            if (pred_rows is not None and len(pred_rows) == len(gold_rows) + 1
-                    and _is_header_row(pred_rows[0])):
+            if pred_rows and _is_header_row(pred_rows[0]):
                 pred_rows = pred_rows[1:]
 
+            # A list of values in free text cannot establish which house
+            # each value belongs to. Only compare assignments in the grid.
             if pred_rows is not None and len(pred_rows) == len(gold_rows):
-                for gold_row, pred_row in zip(gold_rows, pred_rows):
-                    for g, p in zip(gold_row, pred_row[:len(gold_row)]):
+                by_house = defaultdict(list)
+                for row in pred_rows:
+                    by_house[_normalize_cell(row[0])].append(row[1:])
+                for gold_row in gold_rows:
+                    if not gold_row:
+                        continue
+                    matches = by_house[_normalize_cell(gold_row[0])]
+                    if len(matches) != 1:
+                        continue
+                    for g, p in zip(gold_row[1:], matches[0]):
                         if _normalize_cell(g) == _normalize_cell(p):
                             sample_correct += 1
-            else:
-                # Try cell-by-cell matching with flattened text
-                flat_gold = [c for row in gold_rows for c in row]
-                for cell in flat_gold:
-                    if re.search(re.escape(str(cell)), pred_text,
-                                 re.IGNORECASE):
-                        sample_correct += 1
 
             total_cells += sample_total
             correct_cells += sample_correct
             sample_acc = sample_correct / sample_total if sample_total else 0
-            is_perfect = sample_correct == sample_total
+            is_perfect = sample_total > 0 and sample_correct == sample_total
             fully_correct += int(is_perfect)
             details.append({
                 'pred': pred_text[:200],
