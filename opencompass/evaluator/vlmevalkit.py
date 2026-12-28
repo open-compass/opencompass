@@ -32,7 +32,8 @@ class VLMEvalKitEvaluator(BaseEvaluator):
                  dataset_kwargs=None,
                  eval_kwargs=None,
                  sample_limit=None,
-                 pred_postprocessor=None):
+                 pred_postprocessor=None,
+                 metrics_are_percentages=False):
         super().__init__(pred_postprocessor=pred_postprocessor)
         if sample_limit is not None and sample_limit <= 0:
             raise ValueError('VLMEvalKit sample_limit must be positive.')
@@ -41,6 +42,7 @@ class VLMEvalKitEvaluator(BaseEvaluator):
         self.dataset_kwargs = dict(dataset_kwargs or {})
         self.eval_kwargs = dict(eval_kwargs or {})
         self.sample_limit = sample_limit
+        self.metrics_are_percentages = metrics_are_percentages
 
     def score(self, predictions, test_set):
         if len(predictions) != len(test_set):
@@ -101,12 +103,14 @@ class VLMEvalKitEvaluator(BaseEvaluator):
         frame.to_excel(result_file, index=False)
         config_file = output_dir / 'vlmevalkit_evaluation.json'
         with config_file.open('w', encoding='utf-8') as f:
-            json.dump(dict(dataset_name=self.dataset_name,
-                           data_root=self.data_root,
-                           dataset_kwargs=self.dataset_kwargs,
-                           sample_limit=self.sample_limit,
-                           eval_kwargs=self.eval_kwargs,
-                           result_file=str(result_file)),
+            json.dump(dict(
+                dataset_name=self.dataset_name,
+                data_root=self.data_root,
+                dataset_kwargs=self.dataset_kwargs,
+                sample_limit=self.sample_limit,
+                eval_kwargs=self.eval_kwargs,
+                metrics_are_percentages=self.metrics_are_percentages,
+                result_file=str(result_file)),
                       f,
                       indent=2,
                       ensure_ascii=False)
@@ -124,20 +128,20 @@ class VLMEvalKitEvaluator(BaseEvaluator):
                       ensure_ascii=False)
         return metrics
 
-    @staticmethod
-    def _convert_metrics(dataset, raw_metrics):
+    def _convert_metrics(self, dataset, raw_metrics):
         flattened = _flatten_vlmeval_metrics(raw_metrics)
         primary = dataset.report_primary_metric(flattened)
+        scale = 1 if self.metrics_are_percentages else 100
         metrics = {}
         for key, value in flattened.items():
             if isinstance(value, Number) and not pd.isna(value):
-                metrics[str(key)] = float(value) * 100
+                metrics[str(key)] = float(value) * scale
         for key, value in primary.items():
             if not isinstance(value, Number) or pd.isna(value):
                 continue
             value = float(value)
             if key in flattened and value == float(flattened[key]):
-                value *= 100
+                value *= scale
             metrics[str(key)] = value
         if not metrics:
             raise ValueError(
