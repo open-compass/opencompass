@@ -187,7 +187,6 @@ class TestCaseAnalyzer(unittest.TestCase):
         }, dataset)
         self.assertEqual(reference, 'None')
 
-
     def test_ppl_branch_with_integer_prediction(self):
         dataset = SimpleNamespace(dataset=FakeDataset([{
             'label': 0

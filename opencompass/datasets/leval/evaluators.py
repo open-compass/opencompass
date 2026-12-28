@@ -213,8 +213,8 @@ def _code_exact_match_score(prediction: str, ground_truth: str) -> float:
         gt = float(ground_truth)
         return int(pre == gt)
     except ValueError:
-        if (ground_truth.lower().replace(' ', '') in
-                prediction.lower().replace(' ', '')):
+        if (ground_truth.lower().replace(' ', '')
+                in prediction.lower().replace(' ', '')):
             return 1
     return 0
 
