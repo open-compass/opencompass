@@ -9,6 +9,7 @@ import requests
 from opencompass.configs.models.minimax.minimax_m3 import models as m3_models
 from opencompass.configs.models.minimax.minimax_m3_1_flash import \
     models as flash_models
+from opencompass.configs.models.minimax.minimax_m4 import models as m4_models
 from opencompass.models.minimax_api import MiniMaxChatCompletionV2
 from opencompass.utils.build import build_model_from_cfg
 from opencompass.utils.prompt import PromptList
@@ -57,6 +58,7 @@ class TestMiniMaxChatCompletionV2(unittest.TestCase):
     @patch.dict(os.environ, {'MINIMAX_API_KEY': 'test-key'})
     def test_current_configs_reach_transport(self):
         for configs, name, output_limit in [
+            (m4_models, 'MiniMax-M4', 262144),
             (flash_models, 'MiniMax-M3.1-Flash', 524288),
             (m3_models, 'MiniMax-M3', 131072),
         ]:
