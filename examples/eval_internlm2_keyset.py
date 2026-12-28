@@ -4,7 +4,7 @@ with read_base():
     from opencompass.configs.datasets.agieval.agieval_mixed_713d14 import \
         agieval_datasets
     from opencompass.configs.datasets.bbh.bbh_gen_5b92b0 import bbh_datasets
-    from opencompass.configs.datasets.gsm8k.gsm8k_gen_1d7fe4 import \
+    from opencompass.configs.datasets.gsm8k.gsm8k_gen_c141cc import \
         gsm8k_datasets
     from opencompass.configs.datasets.humaneval.deprecated_humaneval_gen_a82cae import \
         humaneval_datasets

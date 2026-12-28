@@ -92,7 +92,7 @@ The ChatGLM2-6B-32k further strengthens the ability to understand long texts bas
 
 ## [L-Eval](https://github.com/OpenLMLab/LEval)
 
-L-Eval is a long context dataset built by OpenLMLab, consisting of 18 subtasks, including texts from various fields such as law, economy, and technology. The dataset consists of a total of 411 documents, over 2000 test cases, with an average document length of 7217 words. The subtasks in this dataset are divided into close-ended and open-ended categories, with 5 close-ended tasks evaluated using the exact match criterion and 13 open-ended tasks evaluated using Rouge scores.
+L-Eval is a long context dataset built by OpenLMLab, consisting of 20 subtasks, including texts from various fields such as law, economy, and technology. The dataset consists of a total of 411 documents, over 2000 test cases, with an average document length of 7217 words. The subtasks in this dataset are divided into close-ended and open-ended categories, with 7 close-ended tasks evaluated using the exact match criterion and 13 open-ended tasks evaluated using Rouge scores.
 
 ## [LongBench](https://github.com/THUDM/LongBench)
 

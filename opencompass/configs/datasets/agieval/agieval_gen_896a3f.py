@@ -71,9 +71,9 @@ agieval_gaokao_sets = [
 agieval_datasets = []
 for _name in agieval_single_choice_sets:
     if _name in agieval_chinese_sets:
-        _hint = '答案是： '
+        _hint = '答案是：'
     else:
-        _hint = 'The answer is '
+        _hint = 'The answer is'
     agieval_infer_cfg = dict(
         prompt_template=dict(
             type=PromptTemplate,
@@ -102,9 +102,9 @@ for _name in agieval_single_choice_sets:
 
 for _name in agieval_multiple_choices_sets:
     if _name in agieval_chinese_sets:
-        _hint = '答案是： '
+        _hint = '答案是：'
     else:
-        _hint = 'The answer is '
+        _hint = 'The answer is'
     agieval_infer_cfg = dict(
         prompt_template=dict(
             type=PromptTemplate,
@@ -132,9 +132,9 @@ for _name in agieval_multiple_choices_sets:
 
 for _name in agieval_cloze_sets:
     if _name in agieval_chinese_sets:
-        _hint = '答案是： '
+        _hint = '答案是：'
     else:
-        _hint = 'The answer is '
+        _hint = 'The answer is'
     agieval_infer_cfg = dict(
         prompt_template=dict(
             type=PromptTemplate,

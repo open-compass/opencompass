@@ -73,15 +73,17 @@ for _name in agieval_single_choice_sets:
         _options = ['A', 'B', 'C', 'D']
     if _name in agieval_chinese_sets:
         _hint = '答案是：'
+        _hint_sep = ''
     else:
-        _hint = 'The answer is '
+        _hint = 'The answer is'
+        _hint_sep = ' '
     agieval_infer_cfg = dict(
         prompt_template=dict(
             type=PromptTemplate,
             template={
                 label: dict(round=[
                     dict(role='HUMAN', prompt='{question}\n{options}'),
-                    dict(role='BOT', prompt=f'{_hint}{label}')
+                    dict(role='BOT', prompt=f'{_hint}{_hint_sep}{label}')
                 ])
                 for label in _options
             }),
@@ -105,9 +107,9 @@ for _name in agieval_single_choice_sets:
 
 for _name in agieval_multiple_choices_sets:
     if _name in agieval_chinese_sets:
-        _hint = '答案是： '
+        _hint = '答案是：'
     else:
-        _hint = 'The answer is '
+        _hint = 'The answer is'
     agieval_infer_cfg = dict(
         prompt_template=dict(
             type=PromptTemplate,
@@ -137,7 +139,7 @@ for _name in agieval_cloze_sets:
     if _name in agieval_chinese_sets:
         _hint = '答案是：'
     else:
-        _hint = 'The answer is '
+        _hint = 'The answer is'
     agieval_infer_cfg = dict(
         prompt_template=dict(
             type=PromptTemplate,
@@ -217,4 +219,4 @@ for _item in agieval_datasets:
         _templates['round'][0][
             'prompt'] = _intro + '\n' + _templates['round'][0]['prompt']
 
-del _item, _intro, _templates, _label, _name, _options, _hint, agieval_infer_cfg, agieval_eval_cfg
+del _item, _intro, _templates, _label, _name, _options, _hint, _hint_sep, agieval_infer_cfg, agieval_eval_cfg

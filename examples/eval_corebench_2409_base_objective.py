@@ -21,7 +21,7 @@ with read_base():
     # ## Scientific
     from opencompass.configs.datasets.gpqa.gpqa_few_shot_ppl_2c9cd6 import \
         gpqa_datasets
-    from opencompass.configs.datasets.gsm8k.gsm8k_gen_17d0dc import \
+    from opencompass.configs.datasets.gsm8k.gsm8k_gen_d87442 import \
         gsm8k_datasets
     from opencompass.configs.datasets.hellaswag.hellaswag_10shot_ppl_59c85e import \
         hellaswag_datasets

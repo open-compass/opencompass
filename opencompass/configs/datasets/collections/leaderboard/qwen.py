@@ -2,7 +2,7 @@ from mmengine.config import read_base
 
 with read_base():
     from ...ceval.ceval_ppl_578f8d import ceval_datasets
-    from ...agieval.agieval_mixed_713d14 import agieval_datasets
+    from ...agieval.agieval_mixed_aa19a9 import agieval_datasets
     from ...mmlu.mmlu_ppl_ac766d import mmlu_datasets
     from ...cmmlu.cmmlu_ppl_8b9c76 import cmmlu_datasets
     from ...GaokaoBench.GaokaoBench_mixed_9af5ee import GaokaoBench_datasets
@@ -14,7 +14,7 @@ with read_base():
     from ...CLUE_afqmc.CLUE_afqmc_ppl_6507d7 import afqmc_datasets
     from ...SuperGLUE_WSC.SuperGLUE_WSC_ppl_003529 import WSC_datasets
     from ...tydiqa.tydiqa_gen_978d2a import tydiqa_datasets
-    from ...flores.flores_gen_806ede import flores_datasets
+    from ...flores.flores_gen_a4d080 import flores_datasets
 
     from ...SuperGLUE_BoolQ.SuperGLUE_BoolQ_ppl_314797 import BoolQ_datasets
     from ...commonsenseqa.commonsenseqa_ppl_5545e2 import commonsenseqa_datasets
@@ -41,7 +41,7 @@ with read_base():
     from ...piqa.piqa_gen_1194eb import piqa_datasets
     from ...siqa.siqa_ppl_e8d8c5 import siqa_datasets
     from ...math.math_gen_265cce import math_datasets
-    from ...gsm8k.gsm8k_gen_1d7fe4 import gsm8k_datasets
+    from ...gsm8k.gsm8k_gen_c141cc import gsm8k_datasets
     from ...drop.deprecated_drop_gen_8a9ed9 import drop_datasets
     from ...humaneval.deprecated_humaneval_gen_a82cae import humaneval_datasets
     from ...mbpp.deprecated_mbpp_gen_1e1056 import mbpp_datasets

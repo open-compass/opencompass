@@ -1,8 +1,8 @@
 # GSM8K
 
 ```bash
-python3 run.py --models hf_internlm2_7b --datasets gsm8k_gen_17d0dc --debug
-python3 run.py --models hf_internlm2_chat_7b --datasets gsm8k_gen_1d7fe4 --debug
+python3 run.py --models hf_internlm2_7b --datasets gsm8k_gen_d87442 --debug
+python3 run.py --models hf_internlm2_chat_7b --datasets gsm8k_gen_c141cc --debug
 ```
 
 ## Base Models

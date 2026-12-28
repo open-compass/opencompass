@@ -108,7 +108,7 @@ def reload_datasets():
         from opencompass.configs.datasets.gsm8k.gsm8k_0shot_v2_gen_17d799 import \
             gsm8k_datasets  # noqa: F401, E501
         from opencompass.configs.datasets.gsm8k.gsm8k_gen import gsm8k_datasets
-        from opencompass.configs.datasets.gsm8k.gsm8k_gen_17d0dc import \
+        from opencompass.configs.datasets.gsm8k.gsm8k_gen_d87442 import \
             gsm8k_datasets  # noqa: F401, E501
         from opencompass.configs.datasets.hellaswag.hellaswag_10shot_gen_e42710 import \
             hellaswag_datasets  # noqa: F401, E501

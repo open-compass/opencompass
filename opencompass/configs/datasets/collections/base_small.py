@@ -26,7 +26,7 @@ with read_base():
     from ..SuperGLUE_WSC.SuperGLUE_WSC_ppl_d0f531 import WSC_datasets
     from ..race.race_ppl_a138cd import race_datasets
     from ..math.math_gen_265cce import math_datasets
-    from ..gsm8k.gsm8k_gen_1d7fe4 import gsm8k_datasets
+    from ..gsm8k.gsm8k_gen_c141cc import gsm8k_datasets
     from ..summedits.summedits_ppl_1fbeb6 import summedits_datasets
     from ..hellaswag.hellaswag_ppl_47bff9 import hellaswag_datasets
     from ..piqa.piqa_ppl_1cf9f0 import piqa_datasets

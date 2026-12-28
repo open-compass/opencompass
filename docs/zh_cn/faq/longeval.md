@@ -92,7 +92,7 @@ ChatGLM2-6B-32k进一步增强了ChatGLM2-6B的长文本能力。它采用位置
 
 ## [L-Eval](https://github.com/OpenLMLab/LEval)
 
-L-Eval是由OpenLMLab构建的一个长文本数据集，由18个子任务组成，其中包含法律、经济、科技等各个领域的文本。数据集总计411篇文档，超过2000条测例，文档平均长度为7217词。该数据集将子任务划分为close-ended和open-ended两类，5个close-ended任务使用完全匹配(Exact Match)作为评测标准，而13个open-ended任务则使用Rouge分数评测。
+L-Eval是由OpenLMLab构建的一个长文本数据集，由20个子任务组成，其中包含法律、经济、科技等各个领域的文本。数据集总计411篇文档，超过2000条测例，文档平均长度为7217词。该数据集将子任务划分为close-ended和open-ended两类，7个close-ended任务使用完全匹配(Exact Match)作为评测标准，而13个open-ended任务则使用Rouge分数评测。
 
 ## [LongBench](https://github.com/THUDM/LongBench)
 
