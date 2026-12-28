@@ -18,7 +18,7 @@ if the question type is closed-ended, please answer the question directly(if it'
 if the question type is open-ended, please provide the problem-solving process.
 """.strip()
 
-eese_reader_cfg = dict(input_columns=['problem','question_type'], output_column='final_answer')
+eese_reader_cfg = dict(input_columns=['question','question_type'], output_column='final_answer')
 
 eese_infer_cfg = dict(
     prompt_template=dict(
@@ -49,7 +49,7 @@ If this question is an open-ended one, please refer to the standard answers to s
 This is your task. Just answer the corresponding score. If there are mistakes, don't apologize or correct yourself. We just want to rate the answers.
 
 
-< Original problem Begins >:\n{problem}\n< Original problem ends >\n\n
+< Original problem Begins >:\n{question}\n< Original problem ends >\n\n
 < Golden Goal Begins >:\n{final_answer}\n< Golden Goal Ends >\n\n
 < question_type Begins >:\n{question_type}\n< question_type Ends >\n\n
 < Prediction answer Begins >:\n{prediction}\n< Prediction End >\n\n
