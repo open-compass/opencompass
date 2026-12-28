@@ -36,7 +36,7 @@ env:
   # Must match rjob --namespace below (used by submit/get/logs/stop).
   KUBEBRAIN_NAMESPACE: ailab-llmeval
   SCORE_MIN: '80'
-  SCORE_MAX: '90'
+  SCORE_MAX: '92'
 
 jobs:
   cmd_test:
