@@ -169,29 +169,33 @@ class AccContaminationEvaluator(AccEvaluator):
             elif is_clean == 'input-and-label contamination':
                 input_and_label_contaminated_predictions.append(pred)
                 input_and_label_contaminated_references.append(ref)
-        clean_results = super().score(clean_predictions, clean_references)
-        input_contaminated_results = super().score(
-            input_contaminated_predictions, input_contaminated_references)
-        input_and_label_contaminated_results = super().score(
-            input_and_label_contaminated_predictions,
-            input_and_label_contaminated_references)
+        groups = [
+            ('clean', clean_predictions, clean_references),
+            ('input contaminated', input_contaminated_predictions,
+             input_contaminated_references),
+            ('input-and-label contaminated',
+             input_and_label_contaminated_predictions,
+             input_and_label_contaminated_references),
+        ]
 
-        # rename the keys of the results, add 'clean, 'input contaminated',
-        # 'input-and-label contaminated' as prefixes
-        clean_results = {f'{k} - clean': v for k, v in clean_results.items()}
-        input_contaminated_results = {
-            f'{k} - input contaminated': v
-            for k, v in input_contaminated_results.items()
-        }
-        input_and_label_contaminated_results = {
-            f'{k} - input-and-label contaminated': v
-            for k, v in input_and_label_contaminated_results.items()
-        }
-        return {
-            **clean_results,
-            **input_contaminated_results,
-            **input_and_label_contaminated_results
-        }
+        # add 'clean', 'input contaminated', 'input-and-label contaminated'
+        # as suffixes to the keys of each group's results
+        results = {}
+        for suffix, group_predictions, group_references in groups:
+            # a metric over zero samples is nan, which the summarizer then
+            # reports as the group's score; leave such a group out instead,
+            # so that it is shown as missing. A dataset can hold no sample of
+            # a contamination status: with the published annotations, several
+            # MMLU subjects have no contaminated question at all.
+            if len(group_predictions) == 0:
+                continue
+            group_results = super().score(group_predictions,
+                                          group_references)
+            results.update({
+                f'{k} - {suffix}': v
+                for k, v in group_results.items()
+            })
+        return results
 
 
 @ICL_EVALUATORS.register_module()
