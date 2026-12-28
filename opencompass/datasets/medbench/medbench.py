@@ -352,7 +352,7 @@ def calc_cls_task_scores(list_structured_golden,
         gt_label = gt_samp
         # assert gt_label != ""
         if gt_label == "":
-            get_label = list_labels[0]
+            gt_label = list_labels[0]
         if pred_label == "":
             pred_label = list_labels[0]
 
