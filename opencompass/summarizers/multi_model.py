@@ -273,15 +273,43 @@ class MultiModelSummarizer:
         return table
 
     def merge(self, summarizer: 'MultiModelSummarizer'):
-        assert len(self.table) == len(summarizer.table)
-        for row_i, row in enumerate(summarizer.table):
-            base_row = self.table[row_i]
-            if base_row[:3] != row[:3]:
-                self.logger.warning(f'cannot merge tables with different headers: {base_row} vs {row}')
-            base_row.extend(row[META_COL_COUNT:])
-        new_model_name = summarizer.table[0][-1]
-        assert new_model_name not in self.models_summary_group_metrics
-        self.models_summary_group_metrics[new_model_name] = summarizer.models_summary_group_metrics[new_model_name]
+        """Align model columns by dataset, version, metric and evaluation mode.
+
+        Preserve the first table's layout. Reject ambiguous or incompatible
+        results before changing either table.
+        """
+
+        def index_rows(table):
+            rows = {}
+            for row in table[1:]:
+                if is_section_row(row):
+                    continue
+                key = tuple(row[:META_COL_COUNT])
+                if key in rows:
+                    raise ValueError(f'Duplicate summary row: {key}')
+                rows[key] = row
+            return rows
+
+        new_models = summarizer.table[0][META_COL_COUNT:]
+        models = self.table[0][META_COL_COUNT:] + new_models
+        if len(set(models)) != len(models):
+            raise ValueError(f'Duplicate model names in summary: {models}')
+
+        base = index_rows(self.table)
+        incoming = index_rows(summarizer.table)
+        if base.keys() != incoming.keys():
+            missing = sorted(base.keys() - incoming.keys())
+            extra = sorted(incoming.keys() - base.keys())
+            raise ValueError(f'Incompatible summary rows: missing={missing}, extra={extra}')
+
+        self.table[0].extend(new_models)
+        for row in self.table[1:]:
+            if is_section_row(row):
+                row.extend(['-'] * len(new_models))
+            else:
+                key = tuple(row[:META_COL_COUNT])
+                row.extend(incoming[key][META_COL_COUNT:])
+        self.models_summary_group_metrics.update(summarizer.models_summary_group_metrics)
 
     def summarize(self):
         """Format in self.table [ ['dataset', 'version', 'metric', 'mode',
