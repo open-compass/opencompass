@@ -19,12 +19,22 @@ class CircularSummarizer(DefaultSummarizer):
         super().__init__(config, dataset_abbrs, summary_groups, prompt_db)
         self.metric_types = metric_types
 
-    def _format_table(self, parsed_results, dataset_metrics,
-                      dataset_eval_mode):
+    def _format_table(self,
+                      parsed_results,
+                      dataset_metrics,
+                      dataset_eval_mode,
+                      required_dataset_abbrs=None,
+                      skip_all_slash=False):
+        """Build one row per requested dataset with all circular metrics."""
         prompt_version = {
             dataset_abbr_from_cfg(d): get_prompt_hash(d)[:6]
             for d in self.dataset_cfgs
         }
+
+        if required_dataset_abbrs is None:
+            required_dataset_abbrs = self.dataset_abbrs
+        if required_dataset_abbrs is None:
+            required_dataset_abbrs = list(prompt_version)
 
         table = []
         header1 = ['dataset', 'version', 'mode'] + sum(
@@ -34,10 +44,14 @@ class CircularSummarizer(DefaultSummarizer):
         header2 = ['-', '-', '-'] + sum(
             [self.metric_types for _ in self.model_abbrs], [])
         table.append(header2)
-        for dataset_abbr in self.dataset_abbrs:
+        for dataset_abbr in required_dataset_abbrs:
+            if isinstance(dataset_abbr, (list, tuple)):
+                dataset_abbr = dataset_abbr[0]
             if dataset_abbr not in dataset_metrics:
-                table.append([dataset_abbr, '-', '-'] + ['-'] *
-                             len(self.model_abbrs) * len(self.metric_types))
+                if not skip_all_slash:
+                    table.append([dataset_abbr, '-', '-'] +
+                                 ['-'] * len(self.model_abbrs) *
+                                 len(self.metric_types))
                 continue
             row = [
                 dataset_abbr,
@@ -53,5 +67,6 @@ class CircularSummarizer(DefaultSummarizer):
                             parsed_results[model_abbr][dataset_abbr][metric]))
                     else:
                         row.append('-')
-            table.append(row)
+            if not skip_all_slash or any(value != '-' for value in row[3:]):
+                table.append(row)
         return table
