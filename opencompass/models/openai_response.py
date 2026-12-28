@@ -407,9 +407,7 @@ class OpenAISDKResponse(OpenAI):
             message_text = output_text
 
         if reasoning_text:
-            if message_text:
-                return reasoning_text + self.think_tag + message_text
-            return reasoning_text
+            return reasoning_text + self.think_tag + message_text
         return message_text
 
     def _extract_stream_response(self, stream: Any) -> Tuple[str, Any]:
@@ -493,10 +491,8 @@ class OpenAISDKResponse(OpenAI):
             reasoning_text = ''.join(reasoning_summary_chunks)
         message_text = ''.join(message_chunks)
         if reasoning_text:
-            if message_text:
-                return reasoning_text + self.think_tag + message_text, \
-                    final_response
-            return reasoning_text, final_response
+            return reasoning_text + self.think_tag + message_text, \
+                final_response
 
         if message_text:
             return message_text, final_response

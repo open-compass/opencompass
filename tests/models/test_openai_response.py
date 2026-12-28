@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from opencompass.models.openai_response import OpenAISDKResponse
+from opencompass.utils.text_postprocessors import extract_non_reasoning_content
 
 
 class FakeAPIStatusError(Exception):
@@ -514,6 +515,66 @@ class TestOpenAISDKResponse(unittest.TestCase):
             results = model.generate(['Hello'], max_out_len=100)
 
         self.assertEqual(results, ['Raw reasoning</think>Final answer'])
+
+    @patch('opencompass.models.openai_api.tiktoken', create=True)
+    @patch('httpx.Client')
+    @patch.dict('os.environ', {'OPENAI_API_KEY': 'test-key'})
+    def test_generate_reasoning_only_appends_think_tag(self, mock_httpx_client,
+                                                       mock_tiktoken):
+        setup_tiktoken_mock(mock_tiktoken)
+
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.output_text = None
+        mock_response.output = [{
+            'type': 'reasoning',
+            'summary': [{
+                'text': 'Thinking process'
+            }]
+        }]
+        mock_client.responses.create.return_value = mock_response
+        mock_httpx_client.return_value = MagicMock()
+
+        with fake_openai_module(mock_client):
+            model = OpenAISDKResponse(path='gpt-4.1', think_tag='</think>')
+            results = model.generate(['Hello'], max_out_len=100)
+
+        self.assertEqual(results, ['Thinking process</think>'])
+        self.assertEqual(extract_non_reasoning_content(results[0]), '')
+
+    @patch('opencompass.models.openai_api.tiktoken', create=True)
+    @patch('httpx.Client')
+    @patch.dict('os.environ', {'OPENAI_API_KEY': 'test-key'})
+    def test_generate_streaming_reasoning_only_appends_think_tag(
+            self, mock_httpx_client, mock_tiktoken):
+        setup_tiktoken_mock(mock_tiktoken)
+
+        mock_client = MagicMock()
+        mock_client.responses.create.return_value = [
+            {
+                'type': 'response.reasoning_summary_text.delta',
+                'delta': 'Thinking process'
+            },
+            {
+                'type': 'response.incomplete',
+                'response': {
+                    'status': 'incomplete',
+                    'output': []
+                }
+            },
+        ]
+        mock_httpx_client.return_value = MagicMock()
+
+        with fake_openai_module(mock_client):
+            model = OpenAISDKResponse(
+                path='gpt-4.1',
+                stream=True,
+                think_tag='</think>',
+            )
+            results = model.generate(['Hello'], max_out_len=100)
+
+        self.assertEqual(results, ['Thinking process</think>'])
+        self.assertEqual(extract_non_reasoning_content(results[0]), '')
 
 
 if __name__ == '__main__':

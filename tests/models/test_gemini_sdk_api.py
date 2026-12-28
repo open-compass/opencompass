@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from opencompass.models.gemini_sdk_api import GeminiSDK
 from opencompass.utils.prompt import PromptList
+from opencompass.utils.text_postprocessors import extract_non_reasoning_content
 
 
 class TestGeminiSDK(unittest.TestCase):
@@ -318,6 +319,52 @@ class TestGeminiSDK(unittest.TestCase):
 
         self.assertEqual(model._generate('hello', max_out_len=64),
                          'Thinking process</think>Final answer')
+
+    @patch.dict('os.environ', {}, clear=True)
+    def test_non_stream_reasoning_only_appends_think_tag(self):
+        """Test non-stream thought-only response appends think_tag."""
+        model, _, _, _, client = self.build_model(
+            thinking={'include_thoughts': True})
+        client.models.generate_content.return_value = types.SimpleNamespace(
+            text=None,
+            candidates=[
+                types.SimpleNamespace(
+                    content=types.SimpleNamespace(parts=[
+                        types.SimpleNamespace(
+                            text='Thinking process',
+                            thought=True,
+                        ),
+                    ]))
+            ],
+        )
+
+        result = model._generate('hello', max_out_len=64)
+        self.assertEqual(result, 'Thinking process</think>')
+        self.assertEqual(extract_non_reasoning_content(result), '')
+
+    @patch.dict('os.environ', {}, clear=True)
+    def test_stream_reasoning_only_appends_think_tag(self):
+        """Test stream thought-only response appends think_tag."""
+        model, _, _, _, client = self.build_model(
+            stream=True, thinking={'include_thoughts': True})
+        client.models.generate_content_stream.return_value = iter([
+            types.SimpleNamespace(candidates=[
+                types.SimpleNamespace(
+                    content=types.SimpleNamespace(parts=[
+                        types.SimpleNamespace(text='Thinking', thought=True)
+                    ]))
+            ]),
+            types.SimpleNamespace(candidates=[
+                types.SimpleNamespace(
+                    content=types.SimpleNamespace(parts=[
+                        types.SimpleNamespace(text=' process', thought=True)
+                    ]))
+            ]),
+        ])
+
+        result = model._generate('hello', max_out_len=64)
+        self.assertEqual(result, 'Thinking process</think>')
+        self.assertEqual(extract_non_reasoning_content(result), '')
 
     @patch.dict('os.environ', {}, clear=True)
     def test_generate_multiple_inputs_uses_progress_bar(self):

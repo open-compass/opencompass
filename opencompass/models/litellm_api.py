@@ -279,9 +279,7 @@ class LiteLLMAPI(BaseAPIModel):
         reasoning_content = reasoning_content or ''
         if not reasoning_content:
             return content
-        if content:
-            return reasoning_content + self.think_tag + content
-        return reasoning_content
+        return reasoning_content + self.think_tag + content
 
     def _parse_stream_response(self, response) -> str:
         content_chunks: List[str] = []

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from opencompass.models.litellm_api import LiteLLMAPI
 from opencompass.utils.prompt import PromptList
+from opencompass.utils.text_postprocessors import extract_non_reasoning_content
 
 
 def _install_litellm_stub():
@@ -390,6 +391,32 @@ class TestLiteLLMAPIGenerate(unittest.TestCase):
         results = model.generate(['ping'], max_out_len=32)
 
         self.assertEqual(results, ['Thinking process</think>Answer'])
+
+    def test_generate_reasoning_only_appends_think_tag(self):
+        completion = _install_litellm_stub()
+        completion.return_value = _fake_response(
+            content=None,
+            reasoning_content='Thinking process',
+        )
+
+        model = LiteLLMAPI(path='openai/gpt-4o-mini')
+        results = model.generate(['ping'], max_out_len=32)
+
+        self.assertEqual(results, ['Thinking process</think>'])
+        self.assertEqual(extract_non_reasoning_content(results[0]), '')
+
+    def test_generate_stream_reasoning_only_appends_think_tag(self):
+        completion = _install_litellm_stub()
+        completion.return_value = iter([
+            _fake_stream_chunk(None, reasoning_content='Thinking'),
+            _fake_stream_chunk(None, reasoning_content=' process'),
+        ])
+
+        model = LiteLLMAPI(path='openai/gpt-4o-mini', stream=True)
+        results = model.generate(['ping'], max_out_len=32)
+
+        self.assertEqual(results, ['Thinking process</think>'])
+        self.assertEqual(extract_non_reasoning_content(results[0]), '')
 
     def test_generate_adjusts_max_out_len_by_max_seq_len(self):
         completion = _install_litellm_stub()

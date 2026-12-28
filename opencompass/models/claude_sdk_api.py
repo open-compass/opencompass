@@ -162,9 +162,7 @@ class ClaudeSDK(BaseAPIModel):
                                  think_tag: str) -> str:
         """Join Claude thinking content with final text when available."""
         if thinking:
-            if text:
-                return thinking + think_tag + text
-            return thinking
+            return thinking + think_tag + text
         return text
 
     @classmethod
