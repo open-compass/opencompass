@@ -20,6 +20,29 @@ class TestHumanevalPostprocess(unittest.TestCase):
         self.assertEqual(humaneval_postprocess_v2(raw),
                          'return x - int(x)\n')
 
+    def test_v2_preserves_completion_indentation(self):
+        prompt = 'def add(a, b):\n'
+        body = '    return a + b\n'
+        nested_body = (
+            '    if a > 0:\n'
+            '        return a + b\n'
+            '    return b\n')
+        cases = [
+            (body, body),
+            ('    total = a + b\n    return total\n',
+             '    total = a + b\n    return total\n'),
+            ('```python\n' + body + '```', body),
+            ('\r\n\n' + body, body),
+            (nested_body, nested_body),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                actual = humaneval_postprocess_v2(raw, preserve_indent=True)
+                self.assertEqual(actual, expected)
+                compile(prompt + actual, '<completion>', 'exec')
+                self.assertEqual(humaneval_postprocess_v2(raw),
+                                 expected.lstrip())
+
     def test_v2_extracts_python_code_block(self):
         raw = '\n'.join([
             'Here is the implementation:',
