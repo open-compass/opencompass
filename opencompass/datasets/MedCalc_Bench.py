@@ -11,6 +11,10 @@ from opencompass.registry import LOAD_DATASET
 from .base import BaseDataset
 
 
+def _parse_number(value: str):
+    return float(value) if '.' in value else int(value)
+
+
 def check_correctness(answer: str, ground_truth, calid, upper_limit,
                       lower_limit):
     """"""
@@ -18,16 +22,16 @@ def check_correctness(answer: str, ground_truth, calid, upper_limit,
 
     if calid in [13, 68]:
         # Output Type: date
-
-        if datetime.strptime(
-                answer,
-                '%m/%d/%Y').strftime('%-m/%-d/%Y') == datetime.strptime(
-                    ground_truth, '%m/%d/%Y').strftime('%-m/%-d/%Y'):
-            correctness = 1
-        else:
-            correctness = 0
+        try:
+            ans_date = datetime.strptime(answer, '%m/%d/%Y')
+            gt_date = datetime.strptime(ground_truth, '%m/%d/%Y')
+        except (ValueError, TypeError):
+            return 0
+        correctness = 1 if ans_date == gt_date else 0
     elif calid in [69]:
         # Output Type: integer (A, B)
+        if not isinstance(answer, str) or not isinstance(ground_truth, str):
+            return 0
         gt_match = re.search(
             r"\(?[\"\']?(\d+)\s*(weeks?)?[\"\']?,?"
             r"\s*[\"\']?(\d+)\s*(days?)?[\"\']?\s*\)?", ground_truth)
@@ -35,14 +39,9 @@ def check_correctness(answer: str, ground_truth, calid, upper_limit,
             r"\(?[\"\']?(\d+)\s*(weeks?)?[\"\']?,?"
             r"\s*[\"\']?(\d+)\s*(days?)?[\"\']?\s*\)?", answer)
         if gt_match and match:
-            ground_truth = f'({gt_match.group(1)}, {gt_match.group(3)})'
-            weeks = match.group(1)
-            days = match.group(3)
-            answer = f'({weeks}, {days})'
-            if eval(answer) == eval(ground_truth):
-                correctness = 1
-            else:
-                correctness = 0
+            gt_tuple = (int(gt_match.group(1)), int(gt_match.group(3)))
+            ans_tuple = (int(match.group(1)), int(match.group(3)))
+            correctness = 1 if ans_tuple == gt_tuple else 0
         else:
             correctness = 0
     elif calid in [
@@ -50,21 +49,29 @@ def check_correctness(answer: str, ground_truth, calid, upper_limit,
             51, 69
     ]:
         # Output Type: integer A
-        answer = round(eval(answer))
-        if answer == eval(ground_truth):
-            correctness = 1
-        else:
-            correctness = 0
+        try:
+            ans_val = float(answer)
+            gt_val = float(ground_truth)
+        except (ValueError, TypeError):
+            return 0
+        if not (math.isfinite(ans_val) and math.isfinite(gt_val)):
+            return 0
+        correctness = 1 if round(ans_val) == gt_val else 0
     elif calid in [
             2, 3, 5, 6, 7, 8, 9, 10, 11, 19, 22, 23, 24, 26, 30, 31, 38, 39,
             40, 44, 46, 49, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67
     ]:
         # Output Type: decimal
-        answer = eval(answer)
-        if answer >= eval(lower_limit) and answer <= eval(upper_limit):
-            correctness = 1
-        else:
-            correctness = 0
+        try:
+            ans_val = float(answer)
+            low_val = float(lower_limit)
+            high_val = float(upper_limit)
+        except (ValueError, TypeError):
+            return 0
+        if not (math.isfinite(ans_val) and math.isfinite(low_val)
+                and math.isfinite(high_val)):
+            return 0
+        correctness = 1 if low_val <= ans_val <= high_val else 0
     else:
         raise ValueError(f'Unknown calculator ID: {calid}')
     return correctness
@@ -89,11 +96,11 @@ def extract_answer(answer, calid):
         extracted_answer = 'Not Found'
     else:
         extracted_answer = extracted_answer[-1].strip().strip('"')
-        if extracted_answer == 'str(short_and_direct\
-                _answer_of_the_question)':
+        if extracted_answer == ('str(short_and_direct'
+                                '_answer_of_the_question)'):
             extracted_answer = 'Not Found'
-        if extracted_answer == 'str(value which is\
-                the answer to the question)':
+        if extracted_answer == ('str(value which is '
+                                'the answer to the question)'):
             extracted_answer = 'Not Found'
         if extracted_answer == 'X.XX':
             extracted_answer = 'Not Found'
@@ -190,17 +197,17 @@ def extract_answer(answer, calid):
             match = re.search(r'(-?\d+(\.\d+)?)\s*mL/min/1.73',
                               extracted_answer)
             if match:  # cases like "8.1 mL/min/1.73 m\u00b2"
-                answer = eval(match.group(1))
+                answer = _parse_number(match.group(1))
             else:
                 match = re.findall(r'(-?\d+(\.\d+)?)\%', extracted_answer)
                 if len(match) > 0:  # cases like "53.1%"
-                    answer = eval(match[-1][0]) / 100
+                    answer = _parse_number(match[-1][0]) / 100
                 else:
                     match = re.findall(r'(-?\d+(\.\d+)?)', extracted_answer)
                     if len(
                             match
                     ) > 0:  # cases like "8.1 mL/min/1.73 m\u00b2" or "11.1"
-                        answer = eval(match[-1][0])
+                        answer = _parse_number(match[-1][0])
                     else:
                         answer = 'N/A'
         if answer != 'N/A':
