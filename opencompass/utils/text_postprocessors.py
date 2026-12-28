@@ -112,16 +112,16 @@ def first_option_postprocess(text: str, options: str, cushion=True) -> str:
         f'答案是\s?(\S+)(?:。|$)',
         f'答案应该是\s?(\S+)(?:。|$)',
         f'答案为\s?(\S+)(?:。|$)',
-        f'(?i)ANSWER\s*:\s*([{options}])',
-        f'[Tt]he answer is:?\s+\(?([{options}])\)?',
-        f'[Tt]he answer is:?\s+\(?\*?\*?([{options}])\*?\*?\)?',
-        f'[Tt]he answer is option:?\s+\(?([{options}])\)?',
-        f'[Tt]he correct answer is:?\s+\(?([{options}])\)?',
-        f'[Tt]he correct answer is option:?\s+\(?([{options}])\)?',
+        f'(?i)ANSWER\s*:\s*(?:\*\*|\\\\boxed\\{{|\\()?\\s*([{options}])(?![A-Za-z0-9])',
+        f'[Tt]he answer is:?\s+\(?([{options}])(?![A-Za-z0-9])\)?',
+        f'[Tt]he answer is:?\s+\(?\*?\*?([{options}])(?![A-Za-z0-9])\*?\*?\)?',
+        f'[Tt]he answer is option:?\s+\(?([{options}])(?![A-Za-z0-9])\)?',
+        f'[Tt]he correct answer is:?\s+\(?([{options}])(?![A-Za-z0-9])\)?',
+        f'[Tt]he correct answer is option:?\s+\(?([{options}])(?![A-Za-z0-9])\)?',
         f'[Tt]he correct answer is:?.*?boxed{{([{options}])}}',
         f'[Tt]he correct option is:?.*?boxed{{([{options}])}}',
         f'[Tt]he correct answer option is:?.*?boxed{{([{options}])}}',
-        f'[Tt]he answer to the question is:?\s+\(?([{options}])\)?',
+        f'[Tt]he answer to the question is:?\s+\(?([{options}])(?![A-Za-z0-9])\)?',
         f'^选项\s?([{options}])',
         f'^([{options}])\s?选?项',
         rf'(?:\s|^)([{options}])(?:[\s。，,：:.]|$)',
@@ -129,8 +129,8 @@ def first_option_postprocess(text: str, options: str, cushion=True) -> str:
         f'1.\s?([{options}])[.。$]?$',
     ]
     cushion_patterns = [
-        f'([{options}]):',
-        f'([{options}])',
+        f'(?<![A-Za-z])([{options}]):',
+        f'(?<![A-Za-z])([{options}])(?![A-Za-z0-9])',
     ]
     # flake8: noqa
     # yapf: enable
