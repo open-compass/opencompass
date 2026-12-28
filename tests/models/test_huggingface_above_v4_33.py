@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from opencompass.models.huggingface_above_v4_33 import (
-    HuggingFaceBaseModel, HuggingFacewithChatTemplate)
+    HuggingFaceBaseModel, HuggingFacewithChatTemplate, _get_meta_template)
+from opencompass.utils.prompt import PromptList
 
 
 class TestHuggingFacewithChatTemplate(unittest.TestCase):
@@ -165,7 +166,105 @@ class TestHuggingFacewithChatTemplate(unittest.TestCase):
 
         self.assertEqual(token_len, 5)
         mock_convert_messages.assert_called_once_with(['Hello'])
-        mock_tokenizer.apply_chat_template.assert_called_once()
+        mock_tokenizer.apply_chat_template.assert_called_once_with(
+            {'role': 'user', 'content': 'Hello'},
+            add_generation_prompt=True,
+            return_dict=True)
+        mock_tokenizer.encode.assert_not_called()
+
+    @patch('opencompass.models.huggingface_above_v4_33.'
+           '_format_with_fast_chat_template')
+    def test_get_token_len_uses_explicit_fastchat_template(self, render):
+        model = HuggingFacewithChatTemplate.__new__(
+            HuggingFacewithChatTemplate)
+        model.fastchat_template = 'vicuna'
+        model.tokenizer = MagicMock()
+        model.tokenizer.apply_chat_template.side_effect = ValueError(
+            'tokenizer.chat_template is not set')
+        render.return_value = ['USER: Hello ASSISTANT:']
+        model.tokenizer.encode.return_value = [1, 2, 3, 4]
+
+        self.assertEqual(model.get_token_len('Hello'), 4)
+
+        render.assert_called_once_with(
+            [[{'role': 'user', 'content': 'Hello'}]], 'vicuna')
+        model.tokenizer.encode.assert_called_once_with(
+            'USER: Hello ASSISTANT:', add_special_tokens=True)
+        model.tokenizer.apply_chat_template.assert_not_called()
+
+    def test_fastchat_template_does_not_change_ppl_length(self):
+        model = HuggingFacewithChatTemplate.__new__(
+            HuggingFacewithChatTemplate)
+        model.fastchat_template = 'vicuna'
+        model.template_parser = _get_meta_template(None)
+        model.tokenizer = MagicMock()
+        model.tokenizer.apply_chat_template.return_value = {
+            'input_ids': [1, 2, 3]
+        }
+
+        self.assertEqual(model.get_token_len_from_template('Hello'), 3)
+        model.tokenizer.apply_chat_template.assert_called_once_with(
+            [{'role': 'user', 'content': 'Hello'}],
+            add_generation_prompt=True,
+            return_dict=True)
+        model.tokenizer.encode.assert_not_called()
+
+    @patch('opencompass.models.huggingface_above_v4_33.'
+           '_format_with_fast_chat_template')
+    def test_fastchat_template_length_matches_generation(self, render):
+        model = HuggingFacewithChatTemplate.__new__(
+            HuggingFacewithChatTemplate)
+        model.fastchat_template = 'vicuna'
+        model.template_parser = _get_meta_template(None)
+        model.tokenizer = MagicMock()
+        model.tokenizer.apply_chat_template.side_effect = ValueError(
+            'tokenizer.chat_template is not set')
+        model.mode = 'none'
+        model.max_seq_len = 32
+        model.generation_kwargs = {}
+        model.stop_words = []
+        model.model = MagicMock(device='cpu')
+        model.logger = MagicMock()
+        model.tokenizer.pad_token_id = 0
+        model.tokenizer.batch_decode.return_value = ['answer']
+        render.return_value = ['USER: Hi ASSISTANT: Hello USER: Next ASSISTANT:']
+        model.tokenizer.encode.return_value = list(range(8))
+        input_ids = MagicMock()
+        input_ids.to.return_value = input_ids
+        input_ids.shape = (1, 8)
+        model.tokenizer.batch_encode_plus.return_value = {
+            'input_ids': input_ids
+        }
+
+        template = PromptList([
+            {'section': 'ice', 'pos': 'begin'},
+            {'role': 'HUMAN', 'prompt': 'Hi'},
+            {'role': 'BOT', 'prompt': 'Hello'},
+            {'section': 'ice', 'pos': 'end'},
+            {'section': 'round', 'pos': 'begin'},
+            {'role': 'HUMAN', 'prompt': 'Next'},
+            {'role': 'BOT', 'prompt': ''},
+            {'section': 'round', 'pos': 'end'},
+        ])
+        messages = [[
+            {'role': 'user', 'content': 'Hi\n'},
+            {'role': 'assistant', 'content': 'Hello'},
+            {'role': 'user', 'content': 'Next\n'},
+        ]]
+
+        self.assertEqual(model.get_token_len_from_template(
+            template, mode='gen'), input_ids.shape[1])
+        render.assert_called_once_with(messages, 'vicuna')
+        render.reset_mock()
+
+        self.assertEqual(model.generate_from_template(
+            [template], max_out_len=2), ['answer'])
+        render.assert_called_once_with(messages, 'vicuna')
+        counted_prompt = model.tokenizer.encode.call_args.args[0]
+        encoded = model.tokenizer.batch_encode_plus.call_args
+        self.assertEqual(encoded.args[0], [counted_prompt])
+        self.assertTrue(encoded.kwargs['add_special_tokens'])
+        model.tokenizer.apply_chat_template.assert_not_called()
 
 
 class TestHuggingFaceBaseModel(unittest.TestCase):
