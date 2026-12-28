@@ -95,6 +95,8 @@ class CascadeEvaluator(BaseEvaluator):
             else:
                 result = self.rule_evaluator.score([prediction], [reference])
             if 'details' in result and len(result['details']) > 0:
+                if isinstance(result['details'], dict):
+                    return next(iter(result['details'].values()))
                 return result['details'][0]
             else:
                 # Fallback if rule_evaluator doesn't provide detailed results
@@ -139,7 +141,8 @@ class CascadeEvaluator(BaseEvaluator):
             test_set: Huggingface Dataset containing original test samples.
 
         Returns:
-            Dict: A dictionary containing the scores and details.
+            Dict: Scores and per-sample details. Each detail includes
+            ``cascade_correct``, even if no LLM evaluation was necessary.
         """
         self.logger.info(
             f"Running {'parallel' if self.parallel else 'cascade'} evaluation")
@@ -163,19 +166,24 @@ class CascadeEvaluator(BaseEvaluator):
 
             result = self.sample_score(pred_rule, ref, test_item)
             result['evaluation_method'] = 'rule'
-            details.append({'rule_evaluation': result})
+            # Use the same rule verdict precedence as BaseEvaluator.evaluate.
+            rule_correct = result.get('correct')
+            if rule_correct is None:
+                rule_correct = result.get('is_correct', False)
+            details.append({
+                'rule_evaluation': result,
+                'cascade_correct': bool(rule_correct),
+            })
 
             # If the sample failed rule-based evaluation or in parallel
             # mode, mark it for LLM evaluation
-            if not result.get('correct', False) or self.parallel:
+            if not rule_correct or self.parallel:
                 failed_predictions.append(pred)
                 failed_references.append(ref)
                 failed_indices.append(i)
 
         # Calculate initial accuracy based on rule evaluation
-        initial_correct = sum(
-            1 for detail in details
-            if detail['rule_evaluation'].get('correct', False))
+        initial_correct = sum(d['cascade_correct'] for d in details)
         initial_accuracy = (100 * initial_correct /
                             len(predictions) if predictions else 0)
 
@@ -268,7 +276,6 @@ class CascadeEvaluator(BaseEvaluator):
                 llm_details_iter = llm_details
 
             # Initialize counters for accuracy calculation
-            final_correct = initial_correct if not self.parallel else 0
             llm_correct = 0
             llm_evaluated = 0
             # Update the details for samples that were evaluated by LLM
@@ -277,11 +284,6 @@ class CascadeEvaluator(BaseEvaluator):
                 llm_detail['dataset_replica_idx'] = self.dataset_replica_idx
 
                 original_index = failed_indices[i]
-                # Store original rule-based evaluation result
-                rule_result = details[original_index].copy()
-                rule_correct = rule_result['rule_evaluation'].get(
-                    'correct', False)
-
                 # Add LLM evaluation details
                 details[original_index]['llm_evaluation'] = llm_detail
 
@@ -294,22 +296,10 @@ class CascadeEvaluator(BaseEvaluator):
                 llm_evaluated += 1
                 if is_correct:
                     llm_correct += 1
-
-                # Update final_correct counter based on evaluation mode
-                if self.parallel:
-                    # In parallel mode, either rule-based or LLM evaluations
-                    # should be correct
-                    if rule_correct or is_correct:
-                        final_correct += 1
-                else:
-                    # In cascade mode, if rule was incorrect but LLM
-                    # correct, increment
-                    # (rule correct samples are already counted
-                    # in initial_correct)
-                    if not rule_correct and is_correct:
-                        final_correct += 1
+                    details[original_index]['cascade_correct'] = True
 
             # Calculate final accuracy
+            final_correct = sum(d['cascade_correct'] for d in details)
             final_accuracy = (100 * final_correct /
                               len(predictions) if predictions else 0)
             llm_accuracy = (100 * llm_correct /
@@ -323,16 +313,6 @@ class CascadeEvaluator(BaseEvaluator):
                 self.logger.info(
                     f'LLM evaluation: {llm_correct}/{llm_evaluated} '
                     'correct ({:.2f}%)'.format(llm_accuracy))
-
-            # Append cascade correctness flag to each sample
-            for item in details:
-                _rule_correct = item['rule_evaluation'].get('correct', False)
-                if 'llm_evaluation' in item:
-                    _llm_correct = item['llm_evaluation'].get(
-                        'llm_correct', False)
-                else:
-                    _llm_correct = False
-                item['cascade_correct'] = _rule_correct or _llm_correct
 
             result = {
                 'accuracy': final_accuracy,
