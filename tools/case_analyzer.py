@@ -119,6 +119,7 @@ class BadcaseShower:
             # ppl eval
             for i, (pred_str,
                     reference) in enumerate(zip(tqdm(pred_strs), references)):
+                pred_str = str(pred_str)
                 ref_str = str(reference)
                 try:
                     pred_prompt = preds[str(i)]['label: ' +

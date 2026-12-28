@@ -6,7 +6,7 @@ from opencompass.runners import LocalRunner
 from opencompass.tasks import OpenICLInferTask
 
 with read_base():
-    from opencompass.configs.datasets.gsm8k.gsm8k_gen_d6de81 import \
+    from opencompass.configs.datasets.gsm8k.gsm8k_gen_700ee1 import \
         gsm8k_datasets
     from opencompass.configs.datasets.math.math_gen_1ed9c2 import math_datasets
     from opencompass.configs.datasets.MathBench.mathbench_gen import \

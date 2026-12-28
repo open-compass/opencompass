@@ -187,6 +187,89 @@ class TestCaseAnalyzer(unittest.TestCase):
         }, dataset)
         self.assertEqual(reference, 'None')
 
+    def test_ppl_branch_with_integer_prediction(self):
+        dataset = SimpleNamespace(dataset=FakeDataset([{
+            'label': 0
+        }, {
+            'label': 1
+        }]),
+                                  test=FakeDataset([{
+                                      'label': 0
+                                  }, {
+                                      'label': 1
+                                  }]))
+        predictions = {
+            '0': {
+                'prediction': 0,
+                'in-context examples': '',
+                'label: 0': {
+                    'testing input': 'prompt for label 0',
+                    'PPL': 1.5
+                },
+                'label: 1': {
+                    'testing input': 'prompt for label 1',
+                    'PPL': 2.5
+                },
+            },
+            '1': {
+                'prediction': 0,
+                'in-context examples': '',
+                'label: 0': {
+                    'testing input': 'prompt for label 0',
+                    'PPL': 1.5
+                },
+                'label: 1': {
+                    'testing input': 'prompt for label 1',
+                    'PPL': 2.5
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+
+            def output_path(model_cfg, dataset_cfg, directory):
+                return str(Path(directory) / 'cases.json')
+
+            prediction_path = Path(tmp_dir) / 'predictions' / 'cases.json'
+            prediction_path.parent.mkdir()
+            prediction_path.write_text(json.dumps(predictions),
+                                       encoding='utf-8')
+            cfg = {
+                'model': {},
+                'dataset': {
+                    'eval_cfg': {},
+                    'reader_cfg': {
+                        'output_column': 'label'
+                    },
+                },
+                'work_dir': tmp_dir,
+            }
+            with patch.object(self.case_analyzer,
+                              'build_dataset_from_cfg',
+                              return_value=dataset), \
+                    patch.object(self.case_analyzer,
+                                 'get_infer_output_path',
+                                 side_effect=output_path):
+                self.case_analyzer.BadcaseShower(cfg).run()
+
+            all_cases = self._load_json(
+                Path(tmp_dir) / 'case_analysis' / 'all' / 'cases.json')
+            bad_cases = self._load_json(
+                Path(tmp_dir) / 'case_analysis' / 'bad' / 'cases.json')
+
+        self.assertEqual(len(all_cases), 2)
+        self.assertEqual(len(bad_cases), 1)
+        self.assertEqual(all_cases[0]['prediction'], '0')
+        self.assertEqual(all_cases[0]['reference'], '0')
+        self.assertEqual(all_cases[1]['prediction'], '0')
+        self.assertEqual(all_cases[1]['reference'], '1')
+        self.assertEqual(bad_cases[0]['reference'], '1')
+        self.assertEqual(all_cases[0]['prediction_prompt'],
+                         'prompt for label 0')
+        self.assertEqual(all_cases[1]['reference_prompt'],
+                         'prompt for label 1')
+        self.assertEqual(all_cases[0]['prediction_PPL'], 1.5)
+        self.assertEqual(all_cases[1]['reference_PPL'], 2.5)
+
 
 class TestCaseAnalyzerWithRealDataset(unittest.TestCase):
     """Integration coverage for ``BadcaseShower`` against the real stack.

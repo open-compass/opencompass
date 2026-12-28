@@ -16,16 +16,16 @@ _flores_lang_map = {
 }
 for _lang_serie in _flores_lang_map:
     flores_summary_groups.append({
-        'name': f'flores_100_{_lang_serie}_English',
-        'subsets': [f'flores_100_{lang_name}-eng' for lang_name in _flores_lang_map[_lang_serie]]
+        'name': f'flores_200_{_lang_serie}_English',
+        'subsets': [f'flores_200_{lang_name}-eng' for lang_name in _flores_lang_map[_lang_serie]]
     })
     flores_summary_groups.append({
-        'name': f'flores_100_English_{_lang_serie}',
-        'subsets': [f'flores_100_eng-{lang_name}' for lang_name in _flores_lang_map[_lang_serie]]
+        'name': f'flores_200_English_{_lang_serie}',
+        'subsets': [f'flores_200_eng-{lang_name}' for lang_name in _flores_lang_map[_lang_serie]]
     })
 
 flores_summary_groups.append({
-    'name': 'flores_100',
-    'subsets': [f'flores_100_{lang_name}-eng' for lang_name in sum(_flores_lang_map.values(), [])] + \
-               [f'flores_100_eng-{lang_name}' for lang_name in sum(_flores_lang_map.values(), [])]
+    'name': 'flores_200',
+    'subsets': [f'flores_200_{lang_name}-eng' for lang_name in sum(_flores_lang_map.values(), [])] + \
+               [f'flores_200_eng-{lang_name}' for lang_name in sum(_flores_lang_map.values(), [])]
 })

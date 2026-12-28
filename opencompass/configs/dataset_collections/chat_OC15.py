@@ -11,7 +11,7 @@ with read_base():
     from opencompass.configs.datasets.winogrande.winogrande_5shot_gen_b36770 import winogrande_datasets
     from opencompass.configs.datasets.hellaswag.hellaswag_10shot_gen_e42710 import hellaswag_datasets
     from opencompass.configs.datasets.bbh.bbh_gen_2879b0 import bbh_datasets
-    from opencompass.configs.datasets.gsm8k.gsm8k_gen_1d7fe4 import gsm8k_datasets
+    from opencompass.configs.datasets.gsm8k.gsm8k_gen_c141cc import gsm8k_datasets
     from opencompass.configs.datasets.math.math_0shot_gen_393424 import math_datasets
     from opencompass.configs.datasets.TheoremQA.TheoremQA_5shot_gen_6f0af8 import TheoremQA_datasets
     from opencompass.configs.datasets.humaneval.humaneval_gen_8e312c import humaneval_datasets

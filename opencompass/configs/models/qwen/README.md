@@ -29,7 +29,7 @@ python3 run.py --models hf_qwen1_5_7b --datasets race_ppl_abed12 --debug
 python3 run.py --models hf_qwen1_5_7b --datasets winogrande_5shot_ll_252f01 --debug
 python3 run.py --models hf_qwen1_5_7b --datasets hellaswag_10shot_ppl_59c85e --debug
 python3 run.py --models hf_qwen1_5_7b --datasets bbh_gen_98fba6 --debug
-python3 run.py --models hf_qwen1_5_7b --datasets gsm8k_gen_17d0dc --debug
+python3 run.py --models hf_qwen1_5_7b --datasets gsm8k_gen_d87442 --debug
 python3 run.py --models hf_qwen1_5_7b --datasets math_4shot_base_gen_db136b --debug
 python3 run.py --models hf_qwen1_5_7b --datasets TheoremQA_5shot_gen_6f0af8 --debug
 python3 run.py --models hf_qwen1_5_7b --datasets deprecated_humaneval_gen_d2537e --debug
@@ -51,7 +51,7 @@ python3 run.py --models hf_qwen1_5_7b_chat --datasets race_gen_69ee4f --debug
 python3 run.py --models hf_qwen1_5_7b_chat --datasets winogrande_5shot_gen_b36770 --debug
 python3 run.py --models hf_qwen1_5_7b_chat --datasets hellaswag_10shot_gen_e42710 --debug
 python3 run.py --models hf_qwen1_5_7b_chat --datasets bbh_gen_5b92b0 --debug
-python3 run.py --models hf_qwen1_5_7b_chat --datasets gsm8k_gen_1d7fe4 --debug
+python3 run.py --models hf_qwen1_5_7b_chat --datasets gsm8k_gen_c141cc --debug
 python3 run.py --models hf_qwen1_5_7b_chat --datasets math_0shot_gen_393424 --debug
 python3 run.py --models hf_qwen1_5_7b_chat --datasets TheoremQA_5shot_gen_6f0af8 --debug
 python3 run.py --models hf_qwen1_5_7b_chat --datasets humaneval_gen_8e312c --debug

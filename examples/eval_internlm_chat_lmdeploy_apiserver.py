@@ -8,7 +8,7 @@ with read_base():
         ceval_datasets
     from opencompass.configs.datasets.crowspairs.crowspairs_gen_381af0 import \
         crowspairs_datasets
-    from opencompass.configs.datasets.gsm8k.gsm8k_gen_1d7fe4 import \
+    from opencompass.configs.datasets.gsm8k.gsm8k_gen_c141cc import \
         gsm8k_datasets
     from opencompass.configs.datasets.mmlu.mmlu_gen_a484b3 import mmlu_datasets
     from opencompass.configs.datasets.race.race_gen_69ee4f import race_datasets

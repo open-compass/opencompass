@@ -9,6 +9,8 @@ with read_base():
     from .levalquality.leval_quality_gen import LEval_quality_datasets
     from .levalgsm100.leval_gsm100_gen import LEval_gsm100_datasets
     from .levaltopicretrieval.leval_topic_retrieval_gen import LEval_tr_datasets
+    from .levalcodeu.leval_code_u_gen import LEval_codeU_datasets
+    from .levalscifi.leval_sci_fi_gen import LEval_sci_fi_datasets
     from .levalfinancialqa.leval_financialqa_gen import LEval_financialqa_datasets
     from .levalgovreportsumm.leval_gov_report_summ_gen import LEval_govreport_summ_datasets
     from .levallegalcontractqa.leval_legalcontractqa_gen import LEval_legalqa_datasets

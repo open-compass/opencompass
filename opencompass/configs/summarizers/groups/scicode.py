@@ -16,8 +16,8 @@ scicode_summary_groups = [
     {
         'name': 'SciCode_wo_background',
         'subsets': [
-            ['SciCode_wo_background', 'accuracy'],
-            ['SciCode_wo_background', 'sub_accuracy'],
+            ['SciCode', 'accuracy'],
+            ['SciCode', 'sub_accuracy'],
         ]
     }
 ]

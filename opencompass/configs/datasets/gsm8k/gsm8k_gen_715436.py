@@ -1,8 +1,10 @@
 from opencompass.openicl.icl_prompt_template import PromptTemplate
 from opencompass.openicl.icl_retriever import ZeroRetriever
-from opencompass.openicl.icl_inferencer import GenInferencer
+from opencompass.openicl.icl_inferencer import SCInferencer
+from opencompass.openicl.icl_evaluator import AccEvaluator
 from opencompass.datasets import GSM8KDataset, gsm8k_postprocess, gsm8k_dataset_postprocess, Gsm8kEvaluator
-gsm8k_reader_cfg = dict(input_columns=['question'], output_column='answer')
+gsm8k_reader_cfg = dict(input_columns=['question'], output_column='answer' )
+generation_kwargs = dict(do_sample=True, temperature=0.7, top_k=40)
 
 gsm8k_infer_cfg = dict(
     prompt_template=dict(
@@ -26,7 +28,7 @@ Question: Mark's basketball team scores 25 2 pointers, 8 3 pointers and 10 free 
 Let's think step by step
 Answer:
 Mark's team scores 25 2 pointers, meaning they scored 25*2= 50 points in 2 pointers.
-His team also scores 6 3 pointers, meaning they scored 8*3= 24 points in 3 pointers
+His team also scores 8 3 pointers, meaning they scored 8*3= 24 points in 3 pointers
 They scored 10 free throws, and free throws count as one point so they scored 10*1=10 points in free throws.
 All together his team scored 50+24+10= 84 points
 Mark's opponents scored double his team's number of 2 pointers, meaning they scored 50*2=100 points in 2 pointers.
@@ -67,12 +69,13 @@ The answer is 146
 Question: {question}{answer}
 '''),
     retriever=dict(type=ZeroRetriever),
-    inferencer=dict(type=GenInferencer, max_out_len=512))
+    inferencer=dict(type=SCInferencer, max_out_len=512, generation_kwargs = generation_kwargs, infer_type='sc', sc_size = 20))
 
 gsm8k_eval_cfg = dict(
     evaluator=dict(type=Gsm8kEvaluator),
     pred_postprocessor=dict(type=gsm8k_postprocess),
-    dataset_postprocessor=dict(type=gsm8k_dataset_postprocess))
+    dataset_postprocessor=dict(type=gsm8k_dataset_postprocess),
+    sc_size = 20)
 
 gsm8k_datasets = [
     dict(

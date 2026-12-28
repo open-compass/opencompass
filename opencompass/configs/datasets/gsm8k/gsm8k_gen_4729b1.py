@@ -26,7 +26,7 @@ Question: Mark's basketball team scores 25 2 pointers, 8 3 pointers and 10 free 
 Let's think step by step
 Answer:
 Mark's team scores 25 2 pointers, meaning they scored 25*2 = 50 points in 2 pointers.
-His team also scores 6 3 pointers, meaning they scored 8*3 = 24 points in 3 pointers
+His team also scores 8 3 pointers, meaning they scored 8*3 = 24 points in 3 pointers
 They scored 10 free throws, and free throws count as one point so they scored 10*1 = 10 points in free throws.
 All together his team scored 50+24+10 = 84 points
 Mark's opponents scored double his team's number of 2 pointers, meaning they scored 50*2 = 100 points in 2 pointers.

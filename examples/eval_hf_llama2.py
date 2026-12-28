@@ -3,7 +3,7 @@ from mmengine.config import read_base
 with read_base():
     from opencompass.configs.datasets.agieval.agieval_mixed_713d14 import \
         agieval_datasets
-    from opencompass.configs.datasets.gsm8k.gsm8k_gen_3309bd import \
+    from opencompass.configs.datasets.gsm8k.gsm8k_gen_8773ec import \
         gsm8k_datasets
     from opencompass.configs.datasets.hellaswag.hellaswag_ppl_a6e128 import \
         hellaswag_datasets
