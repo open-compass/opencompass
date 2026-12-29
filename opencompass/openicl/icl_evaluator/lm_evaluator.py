@@ -169,6 +169,7 @@ class LMEvaluator:
         infer_order: Optional[str] = 'random',
     ) -> Dict:
         dup_indices = []
+        multi_eval_indices = None
         if isinstance(predictions, list):
             """Apply to multi-model comparison."""
             if references is None:
@@ -215,10 +216,11 @@ class LMEvaluator:
             if self.multi_eval:
                 assert references is not None
                 assert 'judge_prompt_list' in references[0]
-                self.multi_eval_times = len(references[0]['judge_prompt_list'])
+                multi_eval_indices = []
                 temp_predictions_save_list = []
                 for idx, pred in enumerate(predictions['model_preds']):
                     for judge_prompt in references[idx]['judge_prompt_list']:
+                        multi_eval_indices.append(idx)
                         temp_prediction = judge_prompt.replace(
                             '{prediction}', pred)
                         temp_predictions_save_list.append(temp_prediction)
@@ -298,12 +300,9 @@ class LMEvaluator:
 
         if self.dataset_cfg:
             dataset = build_dataset_from_cfg(self.dataset_cfg)
-            if self.multi_eval:
-                new_ds = {
-                    k: dataset.test[k] * self.multi_eval_times
-                    for k in dataset.test.column_names
-                }
-                dataset.reader.dataset['test'] = Dataset.from_dict(new_ds)
+            if multi_eval_indices is not None:
+                dataset.reader.dataset['test'] = dataset.test.select(
+                    multi_eval_indices)
             if infer_order == 'double':
                 new_ds = {
                     k: dataset.test[k] * 2
