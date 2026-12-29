@@ -254,7 +254,11 @@ def extract_non_reasoning_content(
     """Extract content after the last reasoning tag from text.
 
     When only end token is present, returns content after the end token.
+    An end token before the first start token is treated the same way: the
+    text before it is dropped.
     When both tokens are present, removes all content between start and end tokens.
+    A start token without a matching end token (truncated reasoning) removes
+    everything after it.
 
     Args:
         text (str): Input text containing reasoning tags.
@@ -274,17 +278,34 @@ def extract_non_reasoning_content(
         >>> text = "Start<think>reasoning here</think> End"
         >>> extract_non_reasoning_content(text)
         'Start End'
+
+        >>> # When reasoning was cut off before the end token
+        >>> text = "<think>reasoning that was cut off"
+        >>> extract_non_reasoning_content(text)
+        ''
     """
     # If text contains only end token, split by end token and take the last part
     if think_start_token not in text and think_end_token in text:
         return text.split(think_end_token)[-1].strip()
 
+    # An end token before the first start token closes reasoning whose start
+    # token was not in the output (e.g. it was part of the prompt). Drop that
+    # preamble the same way as above, then handle the tags that follow.
+    first_start = text.find(think_start_token)
+    if first_start != -1 and think_end_token in text[:first_start]:
+        preamble = text[:first_start].split(think_end_token)[-1]
+        text = preamble + text[first_start:]
+
     # Original behavior for complete tag pairs
     reasoning_regex = re.compile(
         rf'{re.escape(think_start_token)}(.*?){re.escape(think_end_token)}',
         re.DOTALL)
-    non_reasoning_content = reasoning_regex.sub('', text).strip()
-    return non_reasoning_content
+    non_reasoning_content = reasoning_regex.sub('', text)
+    # A start token left after removing the complete pairs opens reasoning
+    # that never finished (e.g. the response hit max_out_len). Everything
+    # after it is unfinished reasoning, not an answer.
+    non_reasoning_content = non_reasoning_content.split(think_start_token)[0]
+    return non_reasoning_content.strip()
 
 
 def parse_bracketed_answer(text: str, options: str) -> str:
