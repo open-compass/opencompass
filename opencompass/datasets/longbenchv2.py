@@ -1,10 +1,27 @@
+import re
+
 from datasets import Dataset, load_dataset
 
 from opencompass.openicl.icl_evaluator import BaseEvaluator
-from opencompass.registry import ICL_EVALUATORS, LOAD_DATASET
+from opencompass.registry import (ICL_EVALUATORS, LOAD_DATASET,
+                                  TEXT_POSTPROCESSORS)
 from opencompass.utils import get_data_path
 
 from .base import BaseDataset
+
+
+@TEXT_POSTPROCESSORS.register_module()
+def longbenchv2_postprocess(text: str) -> str:
+    """Prefer the LongBench v2 answer format over choices in the reasoning."""
+    from opencompass.utils.text_postprocessors import first_option_postprocess
+
+    plain = text.replace('*', '')
+    match = re.search(r'The correct answer is \(([A-D])\)', plain)
+    if not match:
+        match = re.search(r'The correct answer is ([A-D])\b', plain)
+    if match:
+        return match.group(1)
+    return first_option_postprocess(text, options='ABCD')
 
 
 @LOAD_DATASET.register_module()
