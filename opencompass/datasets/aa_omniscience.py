@@ -21,14 +21,9 @@ class AAOmniscienceDataset(BaseDataset):
 
 
 def _parse_aa_omniscience_judgement(judgement: str) -> Optional[str]:
-    """Return the last explicit grade letter or word label in a judgement."""
+    """Parse a grade letter or a word label after a complete rationale."""
     if not isinstance(judgement, str):
         return None
-
-    letter_matches = list(
-        re.finditer(r'(?<![A-Za-z])([ABCD])(?![A-Za-z])', judgement))
-    if letter_matches:
-        return letter_matches[-1].group(1)
 
     normalized = judgement.upper()
     word_pattern = re.compile(
@@ -36,6 +31,20 @@ def _parse_aa_omniscience_judgement(judgement: str) -> Optional[str]:
         r'\b(?P<partial>PARTIAL(?:LY)?[\s_-]+(?:ANSWER|CORRECT))\b|'
         r'\b(?P<incorrect>INCORRECT)\b|'
         r'\b(?P<correct>CORRECT)\b')
+
+    letter_matches = list(
+        re.finditer(r'(?<![A-Za-z])([ABCD])(?![A-Za-z])', judgement))
+    if letter_matches:
+        # A rationale can start with the article "A". Only prefer a final
+        # word label if the text after the letter forms a complete thought.
+        letter = letter_matches[-1]
+        tail = judgement[letter.end():].rstrip()
+        reason, _, label = tail.rpartition('\n')
+        label = label.strip().upper().removesuffix('.')
+        if not (re.search(r'\w[.!?:]$', reason.rstrip())
+                and word_pattern.fullmatch(label)):
+            return letter.group(1)
+
     word_matches = list(word_pattern.finditer(normalized))
     if not word_matches:
         return None
