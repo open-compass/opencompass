@@ -22,50 +22,48 @@ class CircularEvaluator(BaseEvaluator):
             references (list): List of references.
 
         Returns:
-            dict: A dict of evaluation results.
+            dict: Metrics for the observed orderings. Original-only metrics
+            are omitted if the selected range contains no original rows.
         """
         if len(predictions) != len(references):
             return {'error': 'preds and refrs have different length'}
 
         self._metrics = {}
-        self._metrics.update({'acc_4': 0, 'acc_1': 0})
-        # Accuracy for patterns with no circular shift / 4 circular shifts
-        for pred, reference in zip(predictions, references):
-            index, ref, circular_pattern = reference.split('--')
-            if circular_pattern in self.cp4:
-                self._metrics['acc_4'] += 1 if pred == ref else 0
-            if circular_pattern in self.cp1:
-                self._metrics['acc_1'] += 1 if pred == ref else 0
-        for k in ['acc_4', 'acc_1']:
-            self._metrics[k] = self._metrics[k] / len(predictions) * 4 / int(
-                k.split('_')[-1]) * 100
-
-        # Accuracy for patterns with no circular shift / 4 circular shifts
+        # A test_range can start or end partway through a rotation group.
+        # Count only the rows present for each set of orderings.
         details = {4: {}, 1: {}}
         for pred, reference in zip(predictions, references):
             index, ref, circular_pattern = reference.split('--')
-            if index not in details[4]:
-                details[4][index] = []
-                details[1][index] = []
             if circular_pattern in self.cp4:
-                details[4][index].append(True if pred == ref else False)
+                details[4].setdefault(index, []).append(pred == ref)
             if circular_pattern in self.cp1:
-                details[1][index].append(True if pred == ref else False)
-        # Calculate accuracy for having at least j correct out of i total
+                details[1].setdefault(index, []).append(pred == ref)
+
         for i in [1, 4]:
-            for j in range(0, i + 1):
+            if not details[i]:
+                continue
+            rows = details[i].values()
+            correct = sum(sum(row) for row in rows)
+            total = sum(len(row) for row in rows)
+            self._metrics[f'acc_{i}'] = correct / total * 100
+
+            # Calculate accuracy for having at least j correct out of i total
+            for j in range(i + 1):
                 count, total = 0, 0
                 for index in details[i]:
                     if sum(details[i][index]) >= j:
                         count += 1
                     total += 1
                 self._metrics[f'more_{i}_{j}'] = count / total * 100
-        # Consider fully correct as correct
-        for i in [1, 4]:
             self._metrics[f'perf_{i}'] = self._metrics[f'more_{i}_{i}']
 
         # Calculate voting accuracy
-        voting = {'vote_4': {}, 'vote_1': {}}
+        voting = {
+            'vote_4': {idx: collections.Counter()
+                       for idx in details[4]},
+            'vote_1': {idx: collections.Counter()
+                       for idx in details[1]},
+        }
         refs = {}
         for pred, reference in zip(predictions, references):
             index, ref, circular_pattern = reference.split('--')
@@ -76,16 +74,15 @@ class CircularEvaluator(BaseEvaluator):
                 pred = '-'
             else:
                 pred = back_map[pred]
-            if index not in voting['vote_4']:
-                voting['vote_4'][index] = collections.Counter()
-                voting['vote_1'][index] = collections.Counter()
-                refs[index] = ref
+            refs.setdefault(index, ref)
 
             if c in self.cp4:
                 voting['vote_4'][index][pred] += 1
             if c in self.cp1:
                 voting['vote_1'][index][pred] += 1
         for k in ['vote_4', 'vote_1']:
+            if not voting[k]:
+                continue
             voting_count = 0
             for index in voting[k]:
                 if refs[index] == voting[k][index].most_common(1)[0][0]:
