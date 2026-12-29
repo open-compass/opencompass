@@ -674,6 +674,11 @@ DATASETS_MAPPING = {
         "hf_id": "",
         "local": "./data/climaqa_silver",
     },
+    "opencompass/mortgageeval": {
+        "ms_id": "",
+        "hf_id": "keeptheclient/mortgageeval-open-questions",
+        "local": "./data/mortgageeval",
+    },
     "opencompass/PHYSICS-textonly": {
         "ms_id": "",
         "hf_id": "",

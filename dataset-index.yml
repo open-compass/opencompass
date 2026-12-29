@@ -1582,3 +1582,9 @@
     paper: ''
     configpath: ''
     configpath_llmjudge: opencompass/configs/datasets/ScholarQA_QASA/scholarqa_qasa_llmjudge_gen.py
+- mortgageeval:
+    name: MortgageEval
+    category: Knowledge / Finance
+    paper: https://mortgageeval.com/methodology
+    configpath: ''
+    configpath_llmjudge: opencompass/configs/datasets/MortgageEval/mortgageeval_llmjudge_gen.py
