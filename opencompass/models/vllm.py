@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 
 import numpy as np
 
@@ -116,37 +116,38 @@ class VLLM(BaseModel):
 
         return output_strs
 
+    def _get_prompt_logprobs(self, inputs: List[str]) -> Iterator[np.ndarray]:
+        """Yield log probabilities for prompt tokens after the first."""
+        sampling_kwargs = SamplingParams(prompt_logprobs=0,
+                                         **self.generation_kwargs)
+        outputs = self.model.generate(inputs, sampling_kwargs)
+        for output in outputs:
+            # vLLM returns None for the first token's log probability.
+            yield np.array([
+                output.prompt_logprobs[i][token_id].logprob
+                for i, token_id in enumerate(output.prompt_token_ids[1:], 1)
+            ])
+
     def get_ppl(self,
                 inputs: List[str],
                 mask_length: Optional[List[int]] = None) -> List[float]:
-        batch_size = len(inputs)
-        sampling_kwargs = SamplingParams(prompt_logprobs=0,
-                                         **self.generation_kwargs)
-        # forward
-        outputs = self.model.generate(inputs, sampling_kwargs)
-        # compute ppl
+        """Average negative log probability over unmasked, scoreable tokens."""
         ce_loss = []
-        for i in range(batch_size):
-            prompt_logprobs = outputs[i].prompt_logprobs[1:]
-            prompt_token_ids = outputs[i].prompt_token_ids[1:]
-            prompt_logprobs_list = [
-                prompt_logprobs[i][prompt_token_ids[i]]
-                for i in range(len(prompt_logprobs))
-            ]
-            prompt_logprobs_list = [i.logprob for i in prompt_logprobs_list]
-            prompt_logprobs_list = np.array(prompt_logprobs_list)
+        for i, logprobs in enumerate(self._get_prompt_logprobs(inputs)):
             if mask_length is not None:
-                prompt_logprobs_list = prompt_logprobs_list[-mask_length[i]:]
-            loss = -prompt_logprobs_list.sum(axis=-1) / len(prompt_token_ids)
-            ce_loss.append(loss)
+                # The prefix length includes the already skipped first token.
+                logprobs = logprobs[max(mask_length[i] - 1, 0):]
+            ce_loss.append(-logprobs.mean() if logprobs.size else np.nan)
         return np.array(ce_loss)
 
     def get_loglikelihood(self, inputs: List[str],
                           conts: List[str]) -> List[float]:
-        mask_length = [
-            self.get_token_len(c, add_special_tokens=False) for c in conts
-        ]
-        return -self.get_ppl(inputs, mask_length)
+        """Sum the token log probabilities of each continuation."""
+        scores = []
+        for i, logprobs in enumerate(self._get_prompt_logprobs(inputs)):
+            length = self.get_token_len(conts[i], add_special_tokens=False)
+            scores.append(logprobs[-length:].sum() if length else 0.)
+        return np.array(scores)
 
     def get_token_len(self,
                       prompt: str,

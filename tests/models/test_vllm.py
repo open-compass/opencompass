@@ -1,6 +1,8 @@
 """Unit tests for VLLM."""
 
+import math
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from opencompass.models.vllm import VLLM
@@ -8,6 +10,56 @@ from opencompass.models.vllm import VLLM
 
 class TestVLLM(unittest.TestCase):
     """Test cases for VLLM."""
+
+    @staticmethod
+    def _scoring_model(*rows):
+        model = VLLM.__new__(VLLM)
+        model.model = MagicMock()
+        model.generation_kwargs = {}
+        outputs = []
+        for row in rows:
+            # The first prompt token has no preceding context.
+            logprobs = [None] + [
+                {i: SimpleNamespace(logprob=value)}
+                for i, value in enumerate(row, start=1)
+            ]
+            outputs.append(
+                SimpleNamespace(prompt_token_ids=list(range(len(logprobs))),
+                                prompt_logprobs=logprobs))
+        model.model.generate.return_value = outputs
+        return model
+
+    @patch('opencompass.models.vllm.SamplingParams')
+    def test_get_ppl_masks_context(self, mock_params):
+        model = self._scoring_model([-9, -5, -2, -4], [-8, -2, -4])
+        prompts = ['a b c d e', 'b c d e']
+        scores = model.get_ppl(prompts, mask_length=[3, 2])
+        self.assertEqual(scores.tolist(), [3., 3.])
+        mock_params.assert_called_once_with(prompt_logprobs=0)
+
+    @patch('opencompass.models.vllm.SamplingParams')
+    def test_get_ppl_skips_first_token_once(self, mock_params):
+        model = self._scoring_model([-2, -4], [-1, -3])
+        prompts = ['a b c', 'd e f']
+        self.assertEqual(model.get_ppl(prompts).tolist(), [3., 2.])
+        scores = model.get_ppl(prompts, mask_length=[0, 1])
+        self.assertEqual(scores.tolist(), [3., 2.])
+
+    @patch('opencompass.models.vllm.SamplingParams')
+    def test_get_ppl_without_scoreable_tokens(self, mock_params):
+        model = self._scoring_model([], [-2, -4])
+        scores = model.get_ppl(['a', 'b c d'], mask_length=[0, 3])
+        self.assertTrue(all(math.isnan(score) for score in scores))
+
+    @patch('opencompass.models.vllm.SamplingParams')
+    def test_get_loglikelihood_sums_continuation(self, mock_params):
+        model = self._scoring_model([-9, -5, -2, -4], [-8, -3], [-2])
+        tokenizer = model.model.get_tokenizer.return_value
+        tokenizer.encode.side_effect = [[3, 4], [2], []]
+        scores = model.get_loglikelihood(['a b c d e', 'b c d', 'a b'],
+                                         [' d e', ' d', ''])
+        self.assertEqual(scores.tolist(), [-6., -3., 0.])
+        tokenizer.encode.assert_any_call(' d e', add_special_tokens=False)
 
     @patch('opencompass.models.vllm.LLM')
     @patch('opencompass.models.vllm.ray', create=True)
