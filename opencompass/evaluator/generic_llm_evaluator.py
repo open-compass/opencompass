@@ -17,6 +17,9 @@ from opencompass.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Column the judge's gold answer is recorded from (see `score`).
+JUDGE_GOLD_COLUMN = '_judge_gold'
+
 
 @ICL_EVALUATORS.register_module()
 class GenericLLMEvaluator(BaseEvaluator):
@@ -158,7 +161,16 @@ class GenericLLMEvaluator(BaseEvaluator):
                 **data_dict,
             )
 
-        dataset.reader.output_column = 'reference'
+        # The retriever blanks the output column in every prompt it builds,
+        # which keeps the answer out of generation prompts. Here the judge
+        # needs the reference, so record the gold from a copy of it and leave
+        # `{reference}` in the judge template filled.
+        if 'reference' in dataset.test.column_names:
+            dataset.reader.dataset['test'] = dataset.test.add_column(
+                JUDGE_GOLD_COLUMN, dataset.test['reference'])
+            dataset.reader.output_column = JUDGE_GOLD_COLUMN
+        else:
+            dataset.reader.output_column = 'reference'
         retriever = ZeroRetriever(dataset)
         # ----------------- LLM Judge ----------------
         self.inferencer.inference(retriever=retriever,
