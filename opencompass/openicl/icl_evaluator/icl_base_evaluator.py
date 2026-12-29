@@ -32,14 +32,18 @@ def compute_g_pass_at_k(n, c, k, t):
 
 
 def compute_mg_pass_at_k(n, c, k):
-    l, r = int(np.ceil(k * 0.5)), k
+    """Average G-Pass over thresholds from 0.5 to 1.
 
-    mg_pass_at_k = 0.0
-    for i in range(l + 1, r + 1):
-        mg_pass_at_k += _compute_g_pass_at_k(n, c, k, i)
-    mg_pass_at_k = 2 * mg_pass_at_k / k
-
-    return mg_pass_at_k
+    A threshold requiring i correct draws covers ((i - 1) / k, i / k].
+    For odd k, only half of the interval containing 0.5 is in range.
+    """
+    first = (k + 1) // 2
+    total = 0.0
+    if k % 2:
+        total = 0.5 * _compute_g_pass_at_k(n, c, k, first)
+    for i in range(first + 1, k + 1):
+        total += _compute_g_pass_at_k(n, c, k, i)
+    return 2 * total / k
 
 
 class BaseEvaluator:
