@@ -7,25 +7,65 @@ import numpy as np
 import pandas as pd
 from torch.utils.data import Dataset
 
+# Answer labels of each task, from
+# https://github.com/booydar/babilong/blob/main/babilong/metrics.py
+TASK_LABELS = {
+    'qa1': ['bathroom', 'bedroom', 'garden', 'hallway', 'kitchen', 'office'],
+    'qa2': ['bathroom', 'bedroom', 'garden', 'hallway', 'kitchen', 'office'],
+    'qa3': ['bathroom', 'bedroom', 'garden', 'hallway', 'kitchen', 'office'],
+    'qa4': ['bathroom', 'bedroom', 'garden', 'hallway', 'kitchen', 'office'],
+    'qa5': ['Bill', 'Fred', 'Jeff', 'Mary', 'apple', 'football', 'milk'],
+    'qa6': ['no', 'yes'],
+    'qa7': ['none', 'one', 'three', 'two'],
+    'qa8': ['apple', 'football', 'milk', 'nothing'],
+    'qa9': ['no', 'yes'],
+    'qa10': ['maybe', 'no', 'yes'],
+}
 
-def compare_answers(target, output):
-    """Compare target and output answers.
 
-    Takes only the first sentence from output and filters responses when model
-    tries to generate examples. We consider prediction correct if target is in
-    output.
-    """
-    target = target.lower()
+def preprocess_output(output):
     output = output.lower()
     # take only the first sentence from output
     output = output.split('.')[0]
     # filter responses when model tries to generate examples
     output = output.split('<context>')[0]
     output = output.split('<example>')[0]
+    output = output.split('Question')[0]
+    return output
 
-    # we consider prediction correct if target is in output
-    if target in output:
-        return True
+
+def compare_answers(target, output, question, task_labels):
+    """Compare target and output answers with the official BABILong metric.
+
+    The prediction is correct only if the target is the single task label
+    mentioned in the first sentence of the output, ignoring labels that
+    already appear in the question. For a target with several labels
+    (e.g. ``apple,milk`` in qa8), the output must mention exactly those.
+    """
+    output = preprocess_output(output)
+    target = target.lower()
+    task_labels = {label.lower() for label in task_labels}
+
+    # extract labels that were mentioned in the question
+    labels_in_question = {
+        label
+        for label in task_labels if label in question.lower()
+    }
+    # extract labels that were mentioned in the model output
+    labels_in_output = {label for label in task_labels if label in output}
+    # mentions in questions are never targets
+    labels_in_output = labels_in_output - labels_in_question
+
+    # check if the target is the only prediction
+    if ',' in target and len(target) > 3:
+        subtargets = target.split(',')
+        num_subtargets = len(subtargets)
+        if all([t in labels_in_output for t in subtargets
+                ]) and len(labels_in_output) == num_subtargets:
+            return True
+    else:
+        if target in labels_in_output and len(labels_in_output) == 1:
+            return True
 
     return False
 
