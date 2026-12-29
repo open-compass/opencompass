@@ -1,4 +1,9 @@
 DATASETS_MAPPING = {
+    "Cryptojim/workgrade-record-changes": {
+        "ms_id": None,
+        "hf_id": "Cryptojim/workgrade-record-changes",
+        "local": "./data/workgrade/prompts.jsonl",
+    },
     "opencompass/LogiQA": {
         "ms_id": None,
         "hf_id": None,
