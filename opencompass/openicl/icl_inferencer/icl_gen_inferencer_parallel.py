@@ -17,7 +17,7 @@ from opencompass.utils.prediction import (GenerationError, GenerationResult,
                                           build_error_dict,
                                           build_record_from_generation_result,
                                           compute_prompt_hash,
-                                          compute_sample_uid,
+                                          compute_sample_uid, compute_stats,
                                           raw_record_from_result)
 from opencompass.utils.raw_store import append_raw_record, raw_path_for
 
@@ -62,6 +62,8 @@ class ParallelGenInferencer(GenInferencer):
         )
         self.max_infer_workers = max_infer_workers
         self.progress_tracker = None
+        self.last_stats = None
+        self.last_expected_total = None
 
     def _resolve_max_workers(self) -> int:
         if self.max_infer_workers is not None:
@@ -76,6 +78,15 @@ class ParallelGenInferencer(GenInferencer):
         if self.progress_tracker is not None:
             self.progress_tracker.incr(count)
 
+    def _record_last_stats(self, output_handler, total_samples: int):
+        records = list(output_handler.results_dict.values())
+        stats = compute_stats(records, wall_time_s=output_handler.wall_time_s)
+        if output_handler.duplicate_uid_count:
+            stats['duplicate_uid_count'] = output_handler.duplicate_uid_count
+        self.last_stats = stats
+        self.last_expected_total = total_samples
+        return stats
+
     def inference(self,
                   retriever: BaseRetriever,
                   ice_template: Optional[PromptTemplate] = None,
@@ -84,7 +95,6 @@ class ParallelGenInferencer(GenInferencer):
                   output_json_filename: Optional[str] = None) -> List:
         output_handler = GenInferencerOutputHandler()
         output_handler.meta_context = self.meta_context
-        output_handler.legacy_format = (self.prediction_format == 'legacy')
         output_handler.created_at = datetime.now().astimezone().isoformat(
             timespec='seconds')
 
@@ -109,6 +119,8 @@ class ParallelGenInferencer(GenInferencer):
             gold_ans = ds_reader.dataset['test'][ds_reader.output_column]
 
         total_samples = len(prompt_list)
+        self.last_stats = None
+        self.last_expected_total = total_samples
         if self.progress_tracker is not None:
             self.progress_tracker.set_total(total_samples)
 
@@ -251,10 +263,14 @@ class ParallelGenInferencer(GenInferencer):
         start_time_stamp = time.time()
         num_sample = 0
         max_workers = self._resolve_max_workers()
-        consecutive_errors = 0
         total_errors = 0
-        circuit_broken = False
+        error_rate_exceeded = False
         completed = total_samples - len(todo)
+
+        def _max_error_rate_exceeded() -> bool:
+            if self.max_error_rate is None or not total_samples:
+                return False
+            return (total_errors / total_samples) > self.max_error_rate
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [
@@ -274,10 +290,13 @@ class ParallelGenInferencer(GenInferencer):
                     err = build_error_dict(e, error_type='unknown')
                     result = GenerationResult(error=err)
                     # best-effort record without idx: skip if unknown
-                    consecutive_errors += 1
                     total_errors += 1
-                    if consecutive_errors >= self.max_consecutive_errors:
-                        circuit_broken = True
+                    if _max_error_rate_exceeded():
+                        logger.error(
+                            f'Error rate {total_errors}/{total_samples} '
+                            f'exceeds max_error_rate={self.max_error_rate}, '
+                            'aborting dataset inference.')
+                        error_rate_exceeded = True
                         for f in futures:
                             f.cancel()
                         break
@@ -287,10 +306,7 @@ class ParallelGenInferencer(GenInferencer):
                 if result.error is not None:
                     if self.on_infer_error == 'raise':
                         raise GenerationError.from_error_dict(result.error)
-                    consecutive_errors += 1
                     total_errors += 1
-                else:
-                    consecutive_errors = 0
 
                 _save_payload(payload)
                 completed += 1
@@ -303,11 +319,12 @@ class ParallelGenInferencer(GenInferencer):
                     output_handler.write_to_jsonl(output_json_filepath,
                                                   tmp_jsonl_filename)
 
-                if consecutive_errors >= self.max_consecutive_errors:
+                if _max_error_rate_exceeded():
                     logger.error(
-                        f'Circuit breaker triggered: {consecutive_errors} '
-                        'consecutive errors, stop submitting new samples.')
-                    circuit_broken = True
+                        f'Error rate {total_errors}/{total_samples} '
+                        f'exceeds max_error_rate={self.max_error_rate}, '
+                        'aborting dataset inference.')
+                    error_rate_exceeded = True
                     for f in futures:
                         f.cancel()
                     break
@@ -329,6 +346,23 @@ class ParallelGenInferencer(GenInferencer):
             else:
                 seen_uids[uid] = 0
 
+        if error_rate_exceeded:
+            # Aborted: keep the successful records in the tmp jsonl for the
+            # next run; do not publish a partial final prediction file.
+            self._record_last_stats(output_handler, total_samples)
+            if self.is_main_process:
+                os.makedirs(output_json_filepath, exist_ok=True)
+                output_handler.write_to_jsonl(output_json_filepath,
+                                              tmp_jsonl_filename)
+            error_rate = total_errors / total_samples
+            raise RuntimeError(
+                f'Inference aborted for {output_json_filename}: '
+                f'total_errors={total_errors}, total_samples={total_samples}, '
+                f'error_rate={error_rate:.4f}, '
+                f'max_error_rate={self.max_error_rate}')
+
+        self._record_last_stats(output_handler, total_samples)
+
         if self.is_main_process:
             os.makedirs(output_json_filepath, exist_ok=True)
             output_handler.write_to_json(output_json_filepath,
@@ -347,17 +381,6 @@ class ParallelGenInferencer(GenInferencer):
             }
             with open(timer_filepath, 'a') as f:
                 f.write(json.dumps(time_dict) + '\n')
-
-        error_rate = None
-        if total_samples:
-            error_rate = total_errors / total_samples
-        if circuit_broken or (self.max_error_rate is not None
-                              and error_rate is not None
-                              and error_rate > self.max_error_rate):
-            raise RuntimeError(
-                f'Inference aborted for {output_json_filename}: '
-                f'total_errors={total_errors}, circuit_broken='
-                f'{circuit_broken}')
 
         return [
             sample['prediction']

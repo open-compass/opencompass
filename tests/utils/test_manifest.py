@@ -17,24 +17,44 @@ class TestManifest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_append_and_fold(self):
-        append_event(self.dir, {'kind': 'infer', 'model': 'm', 'dataset': 'd',
-                                'path': 'predictions/m/d.json',
-                                'raw': None, 'config_hash': 'sha256:x',
-                                'config_path': 'configs/a.py',
-                                'status': 'success',
-                                'stats': {'total': 2, 'error': 0}})
-        append_event(self.dir, {'kind': 'eval', 'model': 'm', 'dataset': 'd',
-                                'path': 'results/m/d.json',
-                                'prediction_path': 'predictions/m/d.json',
-                                'config_hash': 'sha256:x'})
-        append_event(self.dir, {'kind': 'summary',
-                                'paths': ['summary/s.csv', 'summary/s.md',
-                                          'summary/s_details.md'],
-                                'scope': {'models': None, 'datasets': None},
-                                'input_digest': 'sha256:y',
-                                'input_count': 1,
-                                'summarizer_config_hash': None,
-                                'status': 'success'})
+        append_event(
+            self.dir, {
+                'kind': 'infer',
+                'model': 'm',
+                'dataset': 'd',
+                'path': 'predictions/m/d.json',
+                'raw': None,
+                'config_hash': 'sha256:x',
+                'config_path': 'configs/a.py',
+                'status': 'success',
+                'stats': {
+                    'total': 2,
+                    'error': 0
+                }
+            })
+        append_event(
+            self.dir, {
+                'kind': 'eval',
+                'model': 'm',
+                'dataset': 'd',
+                'path': 'results/m/d.json',
+                'prediction_path': 'predictions/m/d.json',
+                'config_hash': 'sha256:x'
+            })
+        append_event(
+            self.dir, {
+                'kind': 'summary',
+                'paths':
+                ['summary/s.csv', 'summary/s.md', 'summary/s_details.md'],
+                'scope': {
+                    'models': None,
+                    'datasets': None
+                },
+                'input_digest': 'sha256:y',
+                'input_count': 1,
+                'summarizer_config_hash': None,
+                'status': 'success'
+            })
         snap = load_manifest(self.dir)
         self.assertIn('m/d', snap['predictions'])
         self.assertIn('m/d', snap['results'])
@@ -44,21 +64,33 @@ class TestManifest(unittest.TestCase):
         self.assertIn('configs/a.py', snap['configs'])
 
     def test_corrupt_last_line_recovered(self):
-        append_event(self.dir, {'kind': 'summary', 'paths': [],
-                                'status': 'success'})
+        append_event(self.dir, {
+            'kind': 'summary',
+            'paths': [],
+            'status': 'success'
+        })
         jsonl = os.path.join(self.dir, 'manifest.jsonl')
         with open(jsonl, 'a', encoding='utf-8') as f:
             f.write('{"kind": "summary", "paths": [')
-        # remove snapshot to force folding the jsonl
-        os.remove(os.path.join(self.dir, 'manifest.json'))
+        # only the jsonl event stream is persisted; fold it on load
+        self.assertFalse(
+            os.path.exists(os.path.join(self.dir, 'manifest.json')))
         snap = load_manifest(self.dir)
         self.assertEqual(len(snap['summaries']), 1)
 
     def test_removed_event_prunes(self):
-        append_event(self.dir, {'kind': 'infer', 'model': 'm', 'dataset': 'd',
-                                'path': 'predictions/m/d.json'})
-        append_event(self.dir, {'kind': 'removed', 'force': 'infer',
-                                'paths': ['predictions/m/d.json']})
+        append_event(
+            self.dir, {
+                'kind': 'infer',
+                'model': 'm',
+                'dataset': 'd',
+                'path': 'predictions/m/d.json'
+            })
+        append_event(self.dir, {
+            'kind': 'removed',
+            'force': 'infer',
+            'paths': ['predictions/m/d.json']
+        })
         snap = load_manifest(self.dir)
         self.assertNotIn('m/d', snap['predictions'])
         self.assertEqual(len(snap['removed']), 1)

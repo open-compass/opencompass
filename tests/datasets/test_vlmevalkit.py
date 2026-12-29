@@ -917,7 +917,6 @@ class TestVLMEvalKitEndToEnd(unittest.TestCase):
             task.work_dir = temp_dir
             task.output_column = 'answer'
             task.dump_details = False
-            task.cal_extract_rate = False
             with patch(
                     'opencompass.evaluator.vlmevalkit.build_vlmeval_dataset',
                     return_value=fake), patch(
@@ -977,7 +976,6 @@ class TestVLMEvalKitEndToEnd(unittest.TestCase):
             task.work_dir = temp_dir
             task.output_column = 'answer'
             task.dump_details = False
-            task.cal_extract_rate = False
 
             def to_excel(frame, path, index=False):
                 Path(path).touch()

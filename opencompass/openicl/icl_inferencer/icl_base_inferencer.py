@@ -11,7 +11,6 @@ from torch.utils.data import DataLoader
 
 from opencompass.utils import get_logger
 from opencompass.utils.prediction import (PredictionFile,
-                                          _project_legacy_record,
                                           build_prediction_meta,
                                           build_sample_record,
                                           normalize_prediction)
@@ -139,7 +138,6 @@ class GenInferencerOutputHandler:
         self.dumped_indices = set()
         # v2 prediction meta context (set by the inferencer / task)
         self.meta_context: Optional[Dict[str, Any]] = None
-        self.legacy_format: bool = False
         self.created_at: Optional[str] = None
         self.wall_time_s: Optional[float] = None
         self.duplicate_uid_count: int = 0
@@ -201,7 +199,7 @@ class GenInferencerOutputHandler:
         self.results_dict[idx] = record
 
     def write_to_json(self, save_dir: str, filename: str):
-        """Dump the result to a json file (v2, or strict v1 if legacy)."""
+        """Dump the result to a v2 json file."""
         save_path = Path(save_dir) / filename
         os.makedirs(save_dir, exist_ok=True)
         records = []
@@ -209,21 +207,6 @@ class GenInferencerOutputHandler:
                           key=lambda k: (0, int(k))
                           if str(k).isdigit() else (1, str(k))):
             records.append(self.results_dict[key])
-
-        if self.legacy_format:
-            think_tag = '</think>'
-            if self.meta_context:
-                think_tag = ((self.meta_context.get('model')
-                              or {}).get('think_tag') or '</think>')
-            legacy_results = {}
-            for record in records:
-                idx = record.get('idx')
-                legacy = _project_legacy_record(record, think_tag)
-                if record.get('raw_ref'):
-                    legacy['raw_ref'] = record['raw_ref']
-                legacy_results[str(idx)] = legacy
-            PredictionFile(legacy_results, meta=None).dump(str(save_path))
-            return
 
         meta = build_prediction_meta(
             records,

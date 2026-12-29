@@ -1,5 +1,4 @@
 """Direct Generation Inferencer."""
-import copy
 import inspect
 import json
 import os
@@ -85,17 +84,15 @@ class GenInferencer(BaseInferencer):
         self.stopping_criteria = stopping_criteria
         self.multiround = multiround
         self.dump_timer = kwargs.get('dump_timer', False)
-        self.dump_res_length = kwargs.get('dump_res_length', False)
         self.dump_only_message_path = kwargs.get('dump_only_message_path',
                                                  None)
         # v2 prediction options
         self.dump_pred_details = kwargs.get('dump_pred_details', True)
-        self.prediction_format = kwargs.get('prediction_format', 'v2')
         self.raw_store = kwargs.get('raw_store', 'on')
-        self.raw_store_retries = kwargs.get('raw_store_retries', False)
         self.on_infer_error = kwargs.get('on_infer_error', 'record')
-        self.max_consecutive_errors = kwargs.get('max_consecutive_errors', 50)
-        self.max_error_rate = kwargs.get('max_error_rate', None)
+        max_error_rate = kwargs.get('max_error_rate', 1.0)
+        self.max_error_rate = (1.0
+                               if max_error_rate is None else max_error_rate)
         self.meta_context: Optional[Dict[str, Any]] = None
         self.pricing: Optional[Dict[str, Any]] = None
 
@@ -173,7 +170,6 @@ class GenInferencer(BaseInferencer):
         # 1. Preparation for output logs
         output_handler = GenInferencerOutputHandler()
         output_handler.meta_context = self.meta_context
-        output_handler.legacy_format = (self.prediction_format == 'legacy')
         output_handler.created_at = datetime.now().astimezone().isoformat(
             timespec='seconds')
 
@@ -336,56 +332,12 @@ class GenInferencer(BaseInferencer):
                     except Exception:
                         pass
 
-                    if self.dump_res_length:
-                        if self.multiround and isinstance(prompt, list):
-                            input_length = \
-                                self._compute_multiround_input_lengths(
-                                    entry[batch_idx])
-                        elif isinstance(prompt, str):
-                            input_length = self.model.get_token_len(prompt)
-                        elif isinstance(prompt, list):
-                            input_length = 0
-                            for i in range(len(prompt)):
-                                if 'prompt' in prompt[i]:
-                                    prompt[i]['input_length'] = \
-                                        self.model.get_token_len(
-                                            prompt[i]['prompt'])
-                                elif 'content' in prompt[i]:
-                                    prompt[i]['input_length'] = \
-                                        self.model.get_token_len(
-                                            prompt[i]['content'])
-                                else:
-                                    logger.error(
-                                        'Cannot find prompt field in the '
-                                        'message!')
-                                input_length += prompt[i]['input_length']
-
-                        pred_str = copy.deepcopy(prediction)
-                        if isinstance(pred_str, dict):
-                            pred_str = pred_str['prediction']
-
-                        if isinstance(pred_str, str):
-                            res_length = self.model.get_token_len(pred_str)
-                        else:
-                            res_length = [
-                                self.model.get_token_len(pred)
-                                for pred in pred_str
-                            ]
-                        output_handler.save_results(prompt,
-                                                    prediction,
-                                                    index,
-                                                    gold=gold,
-                                                    res_length=res_length,
-                                                    input_length=input_length,
-                                                    sample_uid=sample_uid,
-                                                    prompt_hash=prompt_hash)
-                    else:
-                        output_handler.save_results(prompt,
-                                                    prediction,
-                                                    index,
-                                                    gold=gold,
-                                                    sample_uid=sample_uid,
-                                                    prompt_hash=prompt_hash)
+                    output_handler.save_results(prompt,
+                                                prediction,
+                                                index,
+                                                gold=gold,
+                                                sample_uid=sample_uid,
+                                                prompt_hash=prompt_hash)
                     index = index + 1
 
             # 5-4. Save intermediate results
@@ -589,7 +541,6 @@ class GLMChoiceInferencer(GenInferencer):
         # 1. Preparation for output logs
         output_handler = GenInferencerOutputHandler()
         output_handler.meta_context = self.meta_context
-        output_handler.legacy_format = (self.prediction_format == 'legacy')
         output_handler.created_at = datetime.now().astimezone().isoformat(
             timespec='seconds')
 

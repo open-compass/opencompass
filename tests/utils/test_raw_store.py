@@ -21,8 +21,14 @@ class TestRawStore(unittest.TestCase):
         path = os.path.join(self.dir, 'ds.raw.jsonl' + suffix)
         refs = []
         for i in range(5):
-            rec = {'schema_version': '1', 'idx': i,
-                   'response': {'id': f'id-{i}', 'text': 'x' * (i + 1)}}
+            rec = {
+                'schema_version': '1',
+                'idx': i,
+                'response': {
+                    'id': f'id-{i}',
+                    'text': 'x' * (i + 1)
+                }
+            }
             refs.append(append_raw_record(path, rec))
         records = list(open_raw_store(path))
         self.assertEqual([r['idx'] for r in records], list(range(5)))
@@ -69,10 +75,18 @@ class TestRawStore(unittest.TestCase):
         ref = append_raw_record(raw_path, {'idx': 0, 'response': {}})
         view_path = os.path.join(self.dir, 'ds.json')
         with open(view_path, 'w', encoding='utf-8') as f:
-            json.dump({
-                'meta': {'schema_version': '2.0'},
-                'predictions': {'0': {'idx': 0, 'raw_ref': ref}},
-            }, f)
+            json.dump(
+                {
+                    'meta': {
+                        'schema_version': '2.0'
+                    },
+                    'predictions': {
+                        '0': {
+                            'idx': 0,
+                            'raw_ref': ref
+                        }
+                    },
+                }, f)
         index = build_raw_index(view_path)
         self.assertEqual(index['0'], ref)
         found = find_raw_record(raw_path, 0)

@@ -30,7 +30,7 @@ eval_cfg = dict(
 - The first positional argument receives one model output, usually a `str`. If the prediction is a list of candidates, OpenCompass calls the function on each string in that list.
 - Fields in `dict(type=..., key=value)` other than `type` are passed as keyword arguments, so the function can declare extra parameters as needed, for example `def my_pred_postprocess(text: str, option: str = 'ABCD')`.
 - The return value should be one normalized prediction, not a batch of predictions. Its type must be compatible with the `evaluator` and the postprocessed reference, commonly an option letter, short string, number, or task-specific structure.
-- Extraction failures should return a value the Evaluator can handle explicitly, such as the original text, an empty string, or a configured invalid value. To make `--dump-extract-rate` count failed samples as extraction failures, return an empty value such as `''` or `None`; returning the original text usually keeps it as a normal prediction for scoring. Raise an exception only when the evaluation should stop.
+- Extraction failures should return a value the Evaluator can handle explicitly, such as the original text, an empty string, or a configured invalid value. Returning an empty value such as `''` or `None` versus returning the original text should follow the Evaluator's convention. Raise an exception only when the evaluation should stop.
 
 `dataset_postprocessor` has the same interface, but its input comes from the dataset reader's output column, namely the reference answer.
 
@@ -89,15 +89,9 @@ Metrics with the same name can still differ in case handling, whitespace, punctu
 
 ## Extraction Failures
 
-An answer-extraction failure should normally count as an error rather than cause the sample to be discarded. Add `--dump-extract-rate` at runtime and inspect the per-sample evaluation details, which are enabled by default:
+An answer-extraction failure should normally count as an error rather than cause the sample to be discarded. Inspect failures through the per-sample evaluation details, which are enabled by default.
 
-```bash
-opencompass my_eval.py --dump-extract-rate
-```
-
-The implementation of `--dump-extract-rate` is in [opencompass/tasks/openicl_eval.py](https://github.com/open-compass/opencompass/blob/main/opencompass/tasks/openicl_eval.py#L437-L454). It reads the `predictions` field in per-sample details; if that field is empty, such as `''`, `None`, or an empty list, the sample is counted as an extraction failure. For generative evaluation, the `predictions` field in details usually comes from `details[i]['pred']` returned by the Evaluator, as shown in [opencompass/tasks/openicl_eval.py](https://github.com/open-compass/opencompass/blob/main/opencompass/tasks/openicl_eval.py#L499-L505).
-
-Therefore, whether a failed extraction is counted depends on the convention between the postprocessor and the Evaluator. If the postprocessor returns `''` or `None` on failure, the sample is included in the `extract_rate` failure count. If it returns the original text, as `bbh_mcq_postprocess` does above, a non-empty original text is not treated as an extraction failure by `extract_rate`; it is passed to the Evaluator as a normal prediction.
+Whether a failed extraction is counted depends on the convention between the postprocessor and the Evaluator. If the postprocessor returns `''` or `None` on failure, the Evaluator treats it as an empty prediction. If it returns the original text, as `bbh_mcq_postprocess` does above, a non-empty original text is passed to the Evaluator as a normal prediction.
 
 After changing extraction rules, reuse existing predictions and rerun scoring only:
 

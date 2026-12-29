@@ -32,7 +32,6 @@ class BasePartitioner:
                 'eval.runner.task.judge_cfg',
                 'eval.runner.task.dump_details',
                 'eval.given_pred',
-                'eval.runner.task.cal_extract_rate',
                 'config_ref',
             ]
         else:

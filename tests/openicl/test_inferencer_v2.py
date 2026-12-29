@@ -9,8 +9,7 @@ from opencompass.models.base import BaseModel
 from opencompass.openicl.icl_inferencer.icl_gen_inferencer_parallel import \
     ParallelGenInferencer
 from opencompass.utils.prediction import (GenerationResult, build_error_dict,
-                                          build_meta_context,
-                                          load_predictions)
+                                          build_meta_context, load_predictions)
 
 
 class _Split:
@@ -73,24 +72,30 @@ class _FakeModel(BaseModel):
             if inp in self.fail_questions:
                 results.append(
                     GenerationResult(
-                        error=build_error_dict(None, error_type='timeout',
+                        error=build_error_dict(None,
+                                               error_type='timeout',
                                                message='Request timed out',
                                                attempts=3)))
             else:
                 results.append(
-                    GenerationResult(
-                        content='answer',
-                        reasoning='thinking',
-                        finish_reason='stop',
-                        finish_reason_raw='stop',
-                        usage={'input_tokens': 3, 'output_tokens': 4,
-                               'reasoning_tokens': 1,
-                               'cached_input_tokens': 0},
-                        request_id='req-1',
-                        timing={'latency_ms': 10.0, 'attempts': 1},
-                        provider='openai_chat',
-                        api_style='sdk',
-                        raw_response={'id': 'req-1'}))
+                    GenerationResult(content='answer',
+                                     reasoning='thinking',
+                                     finish_reason='stop',
+                                     finish_reason_raw='stop',
+                                     usage={
+                                         'input_tokens': 3,
+                                         'output_tokens': 4,
+                                         'reasoning_tokens': 1,
+                                         'cached_input_tokens': 0
+                                     },
+                                     request_id='req-1',
+                                     timing={
+                                         'latency_ms': 10.0,
+                                         'attempts': 1
+                                     },
+                                     provider='openai_chat',
+                                     api_style='sdk',
+                                     raw_response={'id': 'req-1'}))
         return results
 
     def get_ppl(self, inputs, mask_length=None):
@@ -115,9 +120,18 @@ class TestParallelInferencerV2(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
         self.rows = [
-            {'question': 'q0', 'answer': 'a0'},
-            {'question': 'q1', 'answer': 'a1'},
-            {'question': 'q2', 'answer': 'a2'},
+            {
+                'question': 'q0',
+                'answer': 'a0'
+            },
+            {
+                'question': 'q1',
+                'answer': 'a1'
+            },
+            {
+                'question': 'q2',
+                'answer': 'a2'
+            },
         ]
 
     def tearDown(self):
@@ -125,15 +139,19 @@ class TestParallelInferencerV2(unittest.TestCase):
 
     def _build(self, model=None, **kwargs):
         model = model or _FakeModel()
-        inferencer = ParallelGenInferencer(
-            model=model,
-            max_out_len=64,
-            output_json_filepath=self.dir,
-            output_json_filename='ds.json',
-            max_infer_workers=2,
-            **kwargs)
+        max_infer_workers = kwargs.pop('max_infer_workers', 2)
+        inferencer = ParallelGenInferencer(model=model,
+                                           max_out_len=64,
+                                           output_json_filepath=self.dir,
+                                           output_json_filename='ds.json',
+                                           max_infer_workers=max_infer_workers,
+                                           **kwargs)
         inferencer.meta_context = build_meta_context(
-            model_cfg={'abbr': 'm', 'type': 'fake', 'think_tag': '</think>'},
+            model_cfg={
+                'abbr': 'm',
+                'type': 'fake',
+                'think_tag': '</think>'
+            },
             dataset_cfg={'abbr': 'ds'},
             task_type='OpenICLInferConcurrentTask',
             inferencer_name='ParallelGenInferencer',
@@ -144,6 +162,8 @@ class TestParallelInferencerV2(unittest.TestCase):
     def test_v2_file_meta_stats_and_raw_store(self):
         inferencer = self._build()
         inferencer.inference(_Retriever(self.rows))
+        self.assertEqual(inferencer.last_stats['total'], 3)
+        self.assertEqual(inferencer.last_expected_total, 3)
 
         path = os.path.join(self.dir, 'ds.json')
         with open(path, encoding='utf-8') as f:
@@ -154,20 +174,21 @@ class TestParallelInferencerV2(unittest.TestCase):
         self.assertEqual(data['meta']['stats']['total'], 3)
         self.assertEqual(data['meta']['stats']['success'], 3)
         record = data['predictions']['0']
-        self.assertEqual(record['prediction'],
-                         {'content': 'answer', 'reasoning': 'thinking'})
+        self.assertEqual(record['prediction'], {
+            'content': 'answer',
+            'reasoning': 'thinking'
+        })
         self.assertEqual(record['finish_reason'], 'stop')
         self.assertTrue(record['sample_uid'].startswith('ds/'))
         self.assertTrue(record['prompt_hash'].startswith('sha256:'))
-        self.assertEqual(record['details']['usage']['response']
-                         ['input_tokens'], 3)
+        self.assertEqual(
+            record['details']['usage']['response']['input_tokens'], 3)
         self.assertIsNotNone(record['raw_ref'])
         raw_path = os.path.join(self.dir, record['raw_ref']['file'])
         self.assertTrue(os.path.exists(raw_path))
         # legacy view reconstructs reasoning + think_tag + content
         legacy = load_predictions(path, view='legacy')
-        self.assertEqual(legacy['0']['prediction'],
-                         'thinking</think>answer')
+        self.assertEqual(legacy['0']['prediction'], 'thinking</think>answer')
 
     def test_error_record_and_stats(self):
         model = _FakeModel(fail_questions={'q1'})
@@ -186,18 +207,6 @@ class TestParallelInferencerV2(unittest.TestCase):
         # legacy view: error sample projects to empty string
         legacy = load_predictions(path, view='legacy')
         self.assertEqual(legacy['1']['prediction'], '')
-
-    def test_legacy_format_is_strict_v1(self):
-        inferencer = self._build(prediction_format='legacy')
-        inferencer.inference(_Retriever(self.rows))
-        path = os.path.join(self.dir, 'ds.json')
-        with open(path, encoding='utf-8') as f:
-            data = json.load(f)
-        self.assertNotIn('meta', data)
-        self.assertIsInstance(data['0']['prediction'], str)
-        self.assertEqual(data['0']['prediction'], 'thinking</think>answer')
-        # raw_ref is kept for legacy records
-        self.assertIn('raw_ref', data['0'])
 
     def test_raw_store_off(self):
         inferencer = self._build(raw_store='off')
@@ -221,8 +230,12 @@ class TestParallelInferencerV2(unittest.TestCase):
     def test_old_tmp_backed_up(self):
         tmp_path = os.path.join(self.dir, 'tmp_ds.jsonl')
         with open(tmp_path, 'w', encoding='utf-8') as f:
-            f.write(json.dumps({'idx': 0, 'origin_prompt': 'p',
-                                'prediction': 'old'}) + '\n')
+            f.write(
+                json.dumps({
+                    'idx': 0,
+                    'origin_prompt': 'p',
+                    'prediction': 'old'
+                }) + '\n')
         inferencer = self._build()
         inferencer.inference(_Retriever(self.rows))
         self.assertTrue(os.path.exists(tmp_path + '.bak'))
@@ -231,20 +244,65 @@ class TestParallelInferencerV2(unittest.TestCase):
             data = json.load(f)
         self.assertEqual(len(data['predictions']), 3)
 
-    def test_circuit_breaker(self):
+    def test_max_error_rate_aborts_and_leaves_tmp(self):
         rows = [{'question': f'q{i}', 'answer': f'a{i}'} for i in range(10)]
-        model = _FakeModel(fail_questions={r['question'] for r in rows})
-        inferencer = self._build(model=model, max_consecutive_errors=2)
+        # q0 succeeds, then q1/q2/q4 fail -> abort once error rate > 0.2
+        fail = {'q1', 'q2', 'q4', 'q5'}
+        model = _FakeModel(fail_questions=fail)
+        inferencer = self._build(model=model,
+                                 max_error_rate=0.2,
+                                 max_infer_workers=1)
         with self.assertRaises(RuntimeError):
             inferencer.inference(_Retriever(rows))
+        self.assertIsInstance(inferencer.last_stats, dict)
+        self.assertGreater(inferencer.last_stats['error'], 0)
+        self.assertEqual(inferencer.last_expected_total, 10)
+        final_path = os.path.join(self.dir, 'ds.json')
+        tmp_path = os.path.join(self.dir, 'tmp_ds.jsonl')
+        self.assertFalse(os.path.exists(final_path))
+        self.assertTrue(os.path.exists(tmp_path))
+        with open(tmp_path, encoding='utf-8') as f:
+            tmp_records = [json.loads(line) for line in f if line.strip()]
+        # tmp records every processed sample, including error records
+        self.assertEqual(len(tmp_records), 5)
+        self.assertEqual(
+            sum(1 for r in tmp_records if r.get('status') == 'error'), 3)
+        self.assertEqual(
+            sum(1 for r in tmp_records if r.get('status') == 'success'), 2)
+
+        # A plain resume reuses the whole tmp as-is (including errors) and
+        # only runs the remaining samples.
+        fixed_model = _FakeModel()
+        fixed = self._build(model=fixed_model,
+                            max_error_rate=0.2,
+                            max_infer_workers=1)
+        fixed.inference(_Retriever(rows))
+        with open(final_path, encoding='utf-8') as f:
+            data = json.load(f)
+        self.assertEqual(len(data['predictions']), 10)
+        self.assertEqual(data['meta']['stats']['success'], 7)
+        self.assertEqual(data['meta']['stats']['error'], 3)
+
+    def test_default_max_error_rate_does_not_abort(self):
+        rows = [{'question': f'q{i}', 'answer': f'a{i}'} for i in range(3)]
+        model = _FakeModel(fail_questions={r['question'] for r in rows})
+        inferencer = self._build(model=model)
+        inferencer.inference(_Retriever(rows))
         path = os.path.join(self.dir, 'ds.json')
-        # partial results are still written
-        self.assertTrue(os.path.exists(path))
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        self.assertEqual(data['meta']['stats']['error'], 3)
 
     def test_duplicate_uid_suffix(self):
         rows = [
-            {'question': 'same', 'answer': 'a'},
-            {'question': 'same', 'answer': 'a'},
+            {
+                'question': 'same',
+                'answer': 'a'
+            },
+            {
+                'question': 'same',
+                'answer': 'a'
+            },
         ]
         inferencer = self._build()
         inferencer.inference(_Retriever(rows))

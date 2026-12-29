@@ -56,9 +56,7 @@ When `config` is supplied, OpenCompass reads that file first. Shorthand construc
 | Argument                       | Default | Description                                                                                                                                                         |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--dump-eval-details [BOOL]`   | `True`  | Save per-sample evaluation details. Use `--dump-eval-details False` to disable them; omitting the value keeps it `True`.                                            |
-| `--dump-res-length`            | `False` | Pass the response-length statistics flag to inference tasks. Support depends on the Inferencer.                                                                     |
 | `--dump-only-message-path DIR` | None    | Export constructed messages without requesting the model. Currently supported only by `GenInferencer`.                                                              |
-| `--dump-extract-rate`          | `False` | Instruct evaluation tasks to calculate and save the answer extraction rate.                                                                                         |
 | `--analysis-repeat`            | `False` | Analyze repeated predictions during summarization and write a repeated-output analysis file.                                                                        |
 | `--dataset-num-runs N`         | `1`     | In shorthand CLI configuration mode, set `n` and `k` to `N` in every loaded dataset configuration. This argument is not applied when an explicit configuration file is supplied. |
 

@@ -21,14 +21,19 @@ def _v2_prediction(stats):
     return {
         'meta': {
             'schema_version': '2.0',
-            'model': {'think_tag': '</think>'},
+            'model': {
+                'think_tag': '</think>'
+            },
             'stats': stats,
         },
         'predictions': {
             '0': {
                 'idx': 0,
                 'status': 'success',
-                'prediction': {'content': 'x', 'reasoning': ''},
+                'prediction': {
+                    'content': 'x',
+                    'reasoning': ''
+                },
             }
         },
     }
@@ -40,65 +45,96 @@ class TestSummaryR11(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
         self.config = ConfigDict({
-            'work_dir': self.dir,
+            'work_dir':
+            self.dir,
             'models': [
                 ConfigDict({'abbr': 'model_a'}),
                 ConfigDict({'abbr': 'model_b'}),
             ],
             'datasets': [
                 ConfigDict({
-                    'abbr': 'ds1',
-                    'infer_cfg': ConfigDict({
-                        'prompt_template': ConfigDict(
-                            {'type': 'PromptTemplate'}),
-                        'retriever': ConfigDict({'type': 'ZeroRetriever'}),
-                        'inferencer': ConfigDict({'type': 'GenInferencer'}),
+                    'abbr':
+                    'ds1',
+                    'infer_cfg':
+                    ConfigDict({
+                        'prompt_template':
+                        ConfigDict({'type': 'PromptTemplate'}),
+                        'retriever':
+                        ConfigDict({'type': 'ZeroRetriever'}),
+                        'inferencer':
+                        ConfigDict({'type': 'GenInferencer'}),
                     }),
                 }),
                 ConfigDict({
-                    'abbr': 'ds2',
-                    'infer_cfg': ConfigDict({
-                        'prompt_template': ConfigDict(
-                            {'type': 'PromptTemplate'}),
-                        'retriever': ConfigDict({'type': 'ZeroRetriever'}),
-                        'inferencer': ConfigDict({'type': 'GenInferencer'}),
+                    'abbr':
+                    'ds2',
+                    'infer_cfg':
+                    ConfigDict({
+                        'prompt_template':
+                        ConfigDict({'type': 'PromptTemplate'}),
+                        'retriever':
+                        ConfigDict({'type': 'ZeroRetriever'}),
+                        'inferencer':
+                        ConfigDict({'type': 'GenInferencer'}),
                     }),
                 }),
             ],
         })
         # results
         _write(
-            os.path.join(self.dir, 'results', 'model_a', 'ds1.json'),
-            {'accuracy': 0.9, 'meta': {'infer_error_count': 0,
-                                       'infer_error_rate': 0.0}})
-        _write(
-            os.path.join(self.dir, 'results', 'model_a', 'ds2.json'),
-            {'accuracy': 0.8})
-        _write(
-            os.path.join(self.dir, 'results', 'model_b', 'ds1.json'),
-            {'accuracy': 0.7})
-        _write(
-            os.path.join(self.dir, 'results', 'model_b', 'ds2.json'),
-            {'accuracy': 0.6})
+            os.path.join(self.dir, 'results', 'model_a', 'ds1.json'), {
+                'accuracy': 0.9,
+                'meta': {
+                    'infer_error_count': 0,
+                    'infer_error_rate': 0.0
+                }
+            })
+        _write(os.path.join(self.dir, 'results', 'model_a', 'ds2.json'),
+               {'accuracy': 0.8})
+        _write(os.path.join(self.dir, 'results', 'model_b', 'ds1.json'),
+               {'accuracy': 0.7})
+        _write(os.path.join(self.dir, 'results', 'model_b', 'ds2.json'),
+               {'accuracy': 0.6})
 
         # predictions: model_a/ds1 v2 with stats; model_a/ds2 v1 (no meta)
         _write(
             os.path.join(self.dir, 'predictions', 'model_a', 'ds1.json'),
             _v2_prediction({
-                'total': 10, 'success': 9, 'error': 1,
-                'error_by_type': {'timeout': 1},
-                'finish_reason': {'stop': 8, 'length': 1, 'error': 1,
-                                  'null': 0},
-                'tokens': {'input': 1000, 'output': 2000, 'reasoning': 0,
-                           'source': {'response': 9, 'local': 0}},
-                'cost': {'total': 1.23, 'currency': 'USD',
-                         'basis': 'computed'},
+                'total': 10,
+                'success': 9,
+                'error': 1,
+                'error_by_type': {
+                    'timeout': 1
+                },
+                'finish_reason': {
+                    'stop': 8,
+                    'length': 1,
+                    'error': 1,
+                    'null': 0
+                },
+                'tokens': {
+                    'input': 1000,
+                    'output': 2000,
+                    'reasoning': 0,
+                    'source': {
+                        'response': 9,
+                        'local': 0
+                    }
+                },
+                'cost': {
+                    'total': 1.23,
+                    'currency': 'USD',
+                    'basis': 'computed'
+                },
                 'wall_time_s': 100,
                 'latency_ms': None,
             }))
-        _write(
-            os.path.join(self.dir, 'predictions', 'model_a', 'ds2.json'),
-            {'0': {'origin_prompt': 'p', 'prediction': 'x', 'gold': 'g'}})
+        _write(os.path.join(self.dir, 'predictions', 'model_a', 'ds2.json'),
+               {'0': {
+                   'origin_prompt': 'p',
+                   'prediction': 'x',
+                   'gold': 'g'
+               }})
         # model_b predictions missing entirely
 
     def tearDown(self):
@@ -133,8 +169,9 @@ class TestSummaryR11(unittest.TestCase):
         self.assertIn(header, content)
         # model_a/ds1 stats row
         self.assertIn('| ds1 |', content)
-        self.assertIn('| 0.90 | 10 | 1 (10.0%) | 10.0% | 100 | 200 | 100 | '
-                      '1.23 USD |', content)
+        self.assertIn(
+            '| 0.90 | 10 | 1 (10.0%) | 10.0% | 100 | 200 | 100 | '
+            '1.23 USD |', content)
         # v1 prediction (model_a/ds2) -> all '-'
         self.assertIn('| ds2 |', content)
         # raw results section with fenced json per model
@@ -163,34 +200,52 @@ class TestSummaryR11(unittest.TestCase):
         _write(
             os.path.join(self.dir, 'predictions', 'model_a', 'ds1.json'),
             _v2_prediction({
-                'total': 20, 'success': 20, 'error': 0,
+                'total': 20,
+                'success': 20,
+                'error': 0,
                 'error_by_type': {},
-                'finish_reason': {'stop': 20},
-                'tokens': {'input': 1, 'output': 2, 'reasoning': 0,
-                           'source': {'response': 20, 'local': 0}},
-                'cost': None, 'wall_time_s': 1, 'latency_ms': None,
+                'finish_reason': {
+                    'stop': 20
+                },
+                'tokens': {
+                    'input': 1,
+                    'output': 2,
+                    'reasoning': 0,
+                    'source': {
+                        'response': 20,
+                        'local': 0
+                    }
+                },
+                'cost': None,
+                'wall_time_s': 1,
+                'latency_ms': None,
             }))
         self._summarize(time_str='t2')
         manifest2 = load_manifest(self.dir)
         digest2 = manifest2['summaries'][-1]['input_digest']
         self.assertNotEqual(digest1, digest2)
 
-    def test_idempotent_skip_when_digest_unchanged(self):
+    def test_summary_always_regenerated(self):
         self._summarize(time_str='t1')
-        # second call with unchanged inputs should not write new files
+        # second call with unchanged inputs still writes new files
         summarizer = DefaultSummarizer(config=self.config)
         summarizer.summarize(time_str='t2')
         summary_dir = os.path.join(self.dir, 'summary')
-        self.assertFalse(
-            os.path.exists(
-                os.path.join(summary_dir, 'summary_t2_details.md')))
+        self.assertTrue(
+            os.path.exists(os.path.join(summary_dir, 'summary_t2_details.md')))
+        manifest = load_manifest(self.dir)
+        self.assertEqual(len(manifest['summaries']), 2)
 
     def test_missing_prediction_err_fallback(self):
         # model_b has no predictions; add eval meta fallback
         _write(
-            os.path.join(self.dir, 'results', 'model_b', 'ds1.json'),
-            {'accuracy': 0.7,
-             'meta': {'infer_error_count': 2, 'infer_error_rate': 0.2}})
+            os.path.join(self.dir, 'results', 'model_b', 'ds1.json'), {
+                'accuracy': 0.7,
+                'meta': {
+                    'infer_error_count': 2,
+                    'infer_error_rate': 0.2
+                }
+            })
         self._summarize()
         path = os.path.join(self.dir, 'summary',
                             'summary_20260101_000000_details.md')
@@ -198,34 +253,38 @@ class TestSummaryR11(unittest.TestCase):
         self.assertIn('2 (20.0%)', content)
 
     def test_group_row_aggregates_stats(self):
-        summarizer = DefaultSummarizer(
-            config=self.config,
-            summary_groups=[{'name': 'grp', 'subsets': ['ds1', 'ds2']}])
+        summarizer = DefaultSummarizer(config=self.config,
+                                       summary_groups=[{
+                                           'name':
+                                           'grp',
+                                           'subsets': ['ds1', 'ds2']
+                                       }])
         self._summarize(summarizer=summarizer)
         path = os.path.join(self.dir, 'summary',
                             'summary_20260101_000000_details.md')
         content = open(path, encoding='utf-8').read()
         self.assertIn('| grp |', content)
         # group row n=10 from ds1 (ds2 has no stats)
-        lines = [l for l in content.splitlines() if l.startswith('| grp |')]
+        lines = [
+            line for line in content.splitlines() if line.startswith('| grp |')
+        ]
         self.assertTrue(lines)
         self.assertIn('| 10 |', lines[0])
 
     def test_csv_and_md_format_unchanged(self):
         self._summarize()
-        md = open(
-            os.path.join(self.dir, 'summary', 'summary_20260101_000000.md'),
-            encoding='utf-8').read()
+        md = open(os.path.join(self.dir, 'summary',
+                               'summary_20260101_000000.md'),
+                  encoding='utf-8').read()
         first_line = md.splitlines()[0]
         self.assertEqual(
             first_line,
             '| dataset | version | metric | mode | model_a | model_b |')
-        csv = open(
-            os.path.join(self.dir, 'summary', 'summary_20260101_000000.csv'),
-            encoding='utf-8').read()
-        self.assertEqual(
-            csv.splitlines()[0],
-            'dataset,version,metric,mode,model_a,model_b')
+        csv = open(os.path.join(self.dir, 'summary',
+                                'summary_20260101_000000.csv'),
+                   encoding='utf-8').read()
+        self.assertEqual(csv.splitlines()[0],
+                         'dataset,version,metric,mode,model_a,model_b')
 
 
 if __name__ == '__main__':

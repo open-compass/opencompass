@@ -26,11 +26,11 @@ import os
 import os.path as osp
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple
 
-from .manifest import sanitize_config, serialize_value, strip_secrets
+from .manifest import sanitize_config, serialize_value
 
 SCHEMA_VERSION = '2.0'
 
@@ -46,7 +46,8 @@ NON_RETRYABLE_ERROR_TYPES = {'bad_request', 'context_length_exceeded', 'auth'}
 _SECRET_VALUE_PATTERNS = [
     re.compile(r'sk-[A-Za-z0-9_\-]{6,}'),
     re.compile(r'(?i)bearer\s+[A-Za-z0-9._\-]+'),
-    re.compile(r'(?i)(api[_-]?key|token|secret|password)["\'\s:=]+[^\s"\',}]+'),
+    re.compile(
+        r'(?i)(api[_-]?key|token|secret|password)["\'\s:=]+[^\s"\',}]+'),
 ]
 
 
@@ -164,14 +165,15 @@ def classify_exception(exc: BaseException,
         if status_code in (401, 403):
             return 'auth'
         if status_code == 429:
-            if 'quota' in lower or 'insufficient' in lower or 'billing' in lower:
+            if ('quota' in lower or 'insufficient' in lower
+                    or 'billing' in lower):
                 return 'quota'
             return 'rate_limit'
         if status_code == 400 or status_code == 422:
-            if any(k in lower for k in (
-                    'context length', 'context_length', 'maximum context',
-                    'too many tokens', 'token limit', 'context window',
-                    'max_tokens')):
+            if any(k in lower
+                   for k in ('context length', 'context_length',
+                             'maximum context', 'too many tokens',
+                             'token limit', 'context window', 'max_tokens')):
                 return 'context_length_exceeded'
             return 'bad_request'
         if status_code >= 500:
@@ -187,11 +189,13 @@ def classify_exception(exc: BaseException,
         return 'parse_error'
     if any(k in lower for k in ('context length', 'maximum context length')):
         return 'context_length_exceeded'
-    if any(k in lower for k in ('rate limit', 'rate_limit', 'too many requests')):
+    if any(k in lower
+           for k in ('rate limit', 'rate_limit', 'too many requests')):
         return 'rate_limit'
     if any(k in lower for k in ('quota', 'insufficient_quota')):
         return 'quota'
-    if 'auth' in lower or 'unauthorized' in lower or 'invalid api key' in lower:
+    if ('auth' in lower or 'unauthorized' in lower
+            or 'invalid api key' in lower):
         return 'auth'
     return 'unknown'
 
@@ -208,7 +212,8 @@ def build_error_dict(exc: Optional[BaseException] = None,
                      attempts: int = 1,
                      raw_body: Optional[str] = None) -> Dict[str, Any]:
     if error_type is None:
-        error_type = classify_exception(exc, status_code=status_code,
+        error_type = classify_exception(exc,
+                                        status_code=status_code,
                                         message=message) if exc else 'unknown'
     if message is None:
         message = str(exc) if exc is not None else ''
@@ -291,6 +296,7 @@ def normalize_finish_reason(provider: Optional[str],
 # Prediction structure helpers
 # ---------------------------------------------------------------------------
 
+
 def prompt_to_text(prompt: Any) -> str:
     if prompt is None:
         return ''
@@ -341,8 +347,7 @@ def compute_sample_uid(dataset_abbr: str,
                 payload = {'row': _jsonable(row)}
     if not payload:
         payload = {'row': None}
-    text = json.dumps(payload, sort_keys=True, ensure_ascii=False,
-                      default=str)
+    text = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
     digest = hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
     return f'{dataset_abbr}/{digest}' if dataset_abbr else digest
 
@@ -366,8 +371,10 @@ def normalize_prediction(prediction: Any) -> Any:
             }
         if 'prediction' in prediction:
             return normalize_prediction(prediction['prediction'])
-        return {'content': json.dumps(prediction, ensure_ascii=False),
-                'reasoning': ''}
+        return {
+            'content': json.dumps(prediction, ensure_ascii=False),
+            'reasoning': ''
+        }
     if isinstance(prediction, (list, tuple)):
         return [normalize_prediction(p) for p in prediction]
     return {'content': str(prediction), 'reasoning': ''}
@@ -375,7 +382,7 @@ def normalize_prediction(prediction: Any) -> Any:
 
 def legacy_text_from_prediction(prediction: Any,
                                 think_tag: str = '</think>') -> Any:
-    """Project a normalized ``{content, reasoning}`` prediction to legacy text."""
+    """Project normalized prediction dict to legacy text."""
     if isinstance(prediction, str):
         return prediction
     if prediction is None:
@@ -387,9 +394,7 @@ def legacy_text_from_prediction(prediction: Any,
             return reasoning + think_tag + content
         return content
     if isinstance(prediction, (list, tuple)):
-        return [
-            legacy_text_from_prediction(p, think_tag) for p in prediction
-        ]
+        return [legacy_text_from_prediction(p, think_tag) for p in prediction]
     return str(prediction)
 
 
@@ -466,8 +471,8 @@ def _project_legacy_record(record: Dict[str, Any],
     """Project a v2 sample record to the legacy (v1) sample shape."""
     out: Dict[str, Any] = {}
     out['origin_prompt'] = record.get('origin_prompt')
-    out['prediction'] = legacy_text_from_prediction(
-        record.get('prediction'), think_tag)
+    out['prediction'] = legacy_text_from_prediction(record.get('prediction'),
+                                                    think_tag)
     out['gold'] = record.get('gold')
     if 'idx' in record and record['idx'] is not None:
         out['idx'] = record['idx']
@@ -537,7 +542,10 @@ class PredictionFile:
         else:
             payload = results
         with open(path, 'w', encoding='utf-8') as f:
-            json.dump(payload, f, ensure_ascii=ensure_ascii, indent=4,
+            json.dump(payload,
+                      f,
+                      ensure_ascii=ensure_ascii,
+                      indent=4,
                       default=serialize_value)
 
     @classmethod
@@ -646,9 +654,9 @@ def load_prediction_records_with_meta(
                 records[str(offset)] = recs[k]
                 offset += 1
         else:
-            items = data if isinstance(data, dict) else {
-                str(i): v for i, v in enumerate(data)
-            }
+            items = data if isinstance(
+                data, dict) else {str(i): v
+                                  for i, v in enumerate(data)}
             for k in sorted(items.keys(), key=_idx_sort_key):
                 records[str(offset)] = items[k]
                 offset += 1
@@ -683,7 +691,9 @@ def _extract_meta_only(path: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def merge_stats(stats_list: List[Optional[Dict[str, Any]]]) -> Optional[Dict[str, Any]]:
+def merge_stats(
+        stats_list: List[Optional[Dict[str,
+                                       Any]]]) -> Optional[Dict[str, Any]]:
     """Sum the stats blocks of several shard files."""
     valid = [s for s in stats_list if isinstance(s, dict)]
     if not valid:
@@ -708,8 +718,16 @@ def merge_stats(stats_list: List[Optional[Dict[str, Any]]]) -> Optional[Dict[str
             finish[k] = finish.get(k, 0) + (v or 0)
     merged['finish_reason'] = finish
 
-    tokens = {'input': 0, 'output': 0, 'reasoning': 0, 'content': 0,
-              'source': {'response': 0, 'local': 0}}
+    tokens = {
+        'input': 0,
+        'output': 0,
+        'reasoning': 0,
+        'content': 0,
+        'source': {
+            'response': 0,
+            'local': 0
+        }
+    }
     for s in valid:
         t = s.get('tokens') or {}
         for k in ('input', 'output', 'reasoning', 'content'):
@@ -740,16 +758,20 @@ def merge_stats(stats_list: List[Optional[Dict[str, Any]]]) -> Optional[Dict[str
     wall = sum(s.get('wall_time_s') or 0 for s in valid)
     merged['wall_time_s'] = wall if wall else None
 
-    latencies = [s.get('latency_ms') for s in valid if isinstance(
-        s.get('latency_ms'), dict)]
+    latencies = [
+        s.get('latency_ms') for s in valid
+        if isinstance(s.get('latency_ms'), dict)
+    ]
     if latencies:
-        means = [l.get('mean') for l in latencies if l.get('mean') is not None]
+        means = [
+            lat.get('mean') for lat in latencies if lat.get('mean') is not None
+        ]
         if means:
             merged['latency_ms'] = {
                 'mean': sum(means) / len(means),
                 'p50': None,
                 'p95': None,
-                'max': max((l.get('max') or 0) for l in latencies),
+                'max': max((lat.get('max') or 0) for lat in latencies),
             }
     if 'duplicate_uid_count' in valid[0]:
         merged['duplicate_uid_count'] = sum(
@@ -805,9 +827,8 @@ def prediction_meta_hash(path: str) -> Optional[str]:
 # Details (usage / cost / timing)
 # ---------------------------------------------------------------------------
 
-def compute_local_usage(model: Any,
-                        prompt_text: str,
-                        reasoning: str,
+
+def compute_local_usage(model: Any, prompt_text: str, reasoning: str,
                         content: str) -> Optional[Dict[str, Any]]:
     """Compute local token usage with the model's real tokenizer, if any."""
     if model is None:
@@ -828,8 +849,7 @@ def compute_local_usage(model: Any,
                 return 0
             try:
                 if tokenizer_type == 'tiktoken':
-                    value = len(
-                        tokenizer.encode(text, disallowed_special=()))
+                    value = len(tokenizer.encode(text, disallowed_special=()))
                 else:
                     value = len(tokenizer(text).input_ids)
             except Exception:
@@ -864,8 +884,9 @@ def compute_local_usage(model: Any,
     }
 
 
-def compute_cost(usage: Optional[Dict[str, Any]],
-                 pricing: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def compute_cost(
+        usage: Optional[Dict[str, Any]],
+        pricing: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not pricing or not isinstance(usage, dict):
         return None
     source = None
@@ -978,11 +999,10 @@ def get_opencompass_info() -> Dict[str, Any]:
             cwd=repo_dir,
             stderr=subprocess.DEVNULL,
             timeout=5).decode().strip()
-        status = subprocess.check_output(
-            ['git', 'status', '--porcelain'],
-            cwd=repo_dir,
-            stderr=subprocess.DEVNULL,
-            timeout=5).decode()
+        status = subprocess.check_output(['git', 'status', '--porcelain'],
+                                         cwd=repo_dir,
+                                         stderr=subprocess.DEVNULL,
+                                         timeout=5).decode()
         git_dirty = bool(status.strip())
     except Exception:
         pass
@@ -1030,14 +1050,20 @@ def build_model_meta(model_cfg: Any,
         think_tag = cfg.get('think_tag', '</think>')
     generation_kwargs = cfg.get('generation_kwargs') or {}
     return {
-        'abbr': _abbr_from_cfg(cfg, 'model'),
-        'type': _type_name(cfg),
-        'path': cfg.get('path'),
-        'think_tag': think_tag,
-        'max_out_len': max_out_len if max_out_len is not None else cfg.get(
-            'max_out_len'),
-        'generation_kwargs': serialize_value(generation_kwargs),
-        'config': sanitize_config(cfg),
+        'abbr':
+        _abbr_from_cfg(cfg, 'model'),
+        'type':
+        _type_name(cfg),
+        'path':
+        cfg.get('path'),
+        'think_tag':
+        think_tag,
+        'max_out_len':
+        max_out_len if max_out_len is not None else cfg.get('max_out_len'),
+        'generation_kwargs':
+        serialize_value(generation_kwargs),
+        'config':
+        sanitize_config(cfg),
     }
 
 
@@ -1060,12 +1086,13 @@ def build_dataset_meta(dataset_cfg: Any,
 
 
 def partition_info_from_cfg(dataset_cfg: Any,
-                            num_samples: Optional[int] = None) -> Dict[str, Any]:
+                            num_samples: Optional[int] = None
+                            ) -> Dict[str, Any]:
     cfg = dataset_cfg if isinstance(dataset_cfg, dict) else {}
     abbr = _abbr_from_cfg(cfg, 'dataset') or ''
     reader_cfg = cfg.get('reader_cfg') or {}
-    test_range = reader_cfg.get('test_range') if isinstance(
-        reader_cfg, dict) else None
+    test_range = reader_cfg.get('test_range') if isinstance(reader_cfg,
+                                                            dict) else None
     idx_range = [0, num_samples]
     index = 0
     total = 1
@@ -1094,7 +1121,8 @@ def build_meta_context(model_cfg: Any = None,
                        num_samples: Optional[int] = None,
                        think_tag: Optional[str] = None,
                        max_out_len: Optional[int] = None) -> Dict[str, Any]:
-    model_meta = build_model_meta(model_cfg, think_tag=think_tag,
+    model_meta = build_model_meta(model_cfg,
+                                  think_tag=think_tag,
                                   max_out_len=max_out_len)
     if think_tag is None and model_meta.get('think_tag'):
         think_tag = model_meta['think_tag']
@@ -1122,8 +1150,8 @@ def _percentile(sorted_values: List[float], q: float) -> Optional[float]:
     hi = int(math.ceil(pos))
     if lo == hi:
         return sorted_values[lo]
-    return sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * (
-        pos - lo)
+    return sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * (pos -
+                                                                          lo)
 
 
 def compute_stats(records: List[Dict[str, Any]],
@@ -1139,8 +1167,16 @@ def compute_stats(records: List[Dict[str, Any]],
         'error': 0,
         'null': 0,
     }
-    tokens = {'input': 0, 'output': 0, 'reasoning': 0, 'content': 0,
-              'source': {'response': 0, 'local': 0}}
+    tokens = {
+        'input': 0,
+        'output': 0,
+        'reasoning': 0,
+        'content': 0,
+        'source': {
+            'response': 0,
+            'local': 0
+        }
+    }
     cost_total = 0.0
     cost_currency = None
     cost_basis = None
@@ -1207,20 +1243,28 @@ def compute_stats(records: List[Dict[str, Any]],
             has_wall = True
 
     stats: Dict[str, Any] = {
-        'total': total,
-        'success': success,
-        'error': error,
-        'error_by_type': error_by_type,
-        'finish_reason': finish_reason,
-        'tokens': tokens,
+        'total':
+        total,
+        'success':
+        success,
+        'error':
+        error,
+        'error_by_type':
+        error_by_type,
+        'finish_reason':
+        finish_reason,
+        'tokens':
+        tokens,
         'cost': ({
             'total': round(cost_total, 8),
             'currency': cost_currency,
             'basis': cost_basis,
         } if has_cost else None),
-        'latency_ms': None,
-        'wall_time_s': wall_time_s if wall_time_s is not None else (
-            round(wall_ms_total / 1000.0, 3) if has_wall else None),
+        'latency_ms':
+        None,
+        'wall_time_s':
+        wall_time_s if wall_time_s is not None else
+        (round(wall_ms_total / 1000.0, 3) if has_wall else None),
     }
     if latencies:
         sorted_lat = sorted(latencies)
@@ -1288,8 +1332,11 @@ def build_record_from_generation_result(
 
     details = None
     if dump_details:
-        details = build_details(result, model=model, prompt=origin_prompt,
-                                pricing=pricing, queue_ms=queue_ms,
+        details = build_details(result,
+                                model=model,
+                                prompt=origin_prompt,
+                                pricing=pricing,
+                                queue_ms=queue_ms,
                                 wall_ms=wall_ms)
 
     extra = getattr(result, 'extra', None)
@@ -1298,7 +1345,10 @@ def build_record_from_generation_result(
         return build_sample_record(
             idx,
             origin_prompt=origin_prompt,
-            prediction={'content': '', 'reasoning': ''},
+            prediction={
+                'content': '',
+                'reasoning': ''
+            },
             gold=gold,
             sample_uid=sample_uid,
             prompt_hash=prompt_hash,
@@ -1314,8 +1364,10 @@ def build_record_from_generation_result(
     return build_sample_record(
         idx,
         origin_prompt=origin_prompt,
-        prediction={'content': result.content or '',
-                    'reasoning': result.reasoning or ''},
+        prediction={
+            'content': result.content or '',
+            'reasoning': result.reasoning or ''
+        },
         gold=gold,
         sample_uid=sample_uid,
         prompt_hash=prompt_hash,

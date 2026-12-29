@@ -30,7 +30,7 @@ eval_cfg = dict(
 - 第一个位置参数接收单条模型输出，通常是 `str`；若预测结果是多候选列表，OpenCompass 会对列表中的每条字符串分别调用该函数。
 - `dict(type=..., key=value)` 中除 `type` 外的字段会作为关键字参数传入函数，因此函数签名可以按需声明额外参数，例如 `def my_pred_postprocess(text: str, option: str = 'ABCD')`。
 - 返回值应是一条规范化后的预测，而不是整批预测；返回类型需要与 `evaluator` 以及处理后的参考答案兼容，常见返回值是选项字母、短字符串、数字或任务自定义结构。
-- 抽取失败时应返回一个可被 Evaluator 明确处理的值，例如原文、空字符串或约定的无效值。若希望 `--dump-extract-rate` 将失败样本统计为抽取失败，应返回 `''`、`None` 等空值；返回原文通常会作为普通预测继续评分。只有希望中断评测时才应抛出异常。
+- 抽取失败时应返回一个可被 Evaluator 明确处理的值，例如原文、空字符串或约定的无效值；返回 `''`、`None` 等空值还是在返回原文后继续评分，需要与 Evaluator 的约定保持一致。只有希望中断评测时才应抛出异常。
 
 `dataset_postprocessor` 的接口相同，但它的输入来自数据集 reader 的输出列，也就是参考答案。
 
@@ -89,15 +89,9 @@ def bbh_mcq_postprocess(text: str) -> str:
 
 ## 抽取失败
 
-答案抽取失败通常应作为错误计入，而不是丢弃样本。运行时可增加 `--dump-extract-rate`，并通过默认开启的逐样本评测明细检查失败案例：
+答案抽取失败通常应作为错误计入，而不是丢弃样本。可通过默认开启的逐样本评测明细检查失败案例。
 
-```bash
-opencompass my_eval.py --dump-extract-rate
-```
-
-`--dump-extract-rate` 的统计逻辑见 [opencompass/tasks/openicl_eval.py](https://github.com/open-compass/opencompass/blob/main/opencompass/tasks/openicl_eval.py#L437-L454)。它读取逐样本 details 中的 `predictions` 字段；如果该字段为空值，例如 `''`、`None` 或空列表，就计为抽取失败。对于生成式评测，details 中的 `predictions` 通常来自 Evaluator 返回的 `details[i]['pred']`，见 [opencompass/tasks/openicl_eval.py](https://github.com/open-compass/opencompass/blob/main/opencompass/tasks/openicl_eval.py#L499-L505)。
-
-因此，抽取失败如何被统计取决于后处理器和 Evaluator 的约定。如果后处理器失败时返回 `''` 或 `None`，它会进入 `extract_rate` 的失败统计；如果像上面的 `bbh_mcq_postprocess` 一样返回原文本，只要原文本非空，就不会被 `extract_rate` 视为抽取失败，而是作为普通预测交给 Evaluator 判分。
+抽取失败如何被统计取决于后处理器和 Evaluator 的约定。如果后处理器失败时返回 `''` 或 `None`，Evaluator 会按空预测处理；如果像上面的 `bbh_mcq_postprocess` 一样返回原文本，只要原文本非空，就会作为普通预测交给 Evaluator 判分。
 
 如果修改了抽取规则，可复用已有预测只重跑评分：
 

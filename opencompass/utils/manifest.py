@@ -2,22 +2,18 @@
 
 ``manifest.jsonl`` is an append-only event stream recording the artifacts
 written into a work_dir (predictions, eval results, summaries, removals).
-``manifest.json`` is a folded snapshot that can always be rebuilt from the
-jsonl stream or by scanning the disk.
+The folded snapshot is built on demand from the jsonl stream.
 """
 
-import copy
 import hashlib
 import json
 import os
 import os.path as osp
 import re
-import tempfile
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 MANIFEST_JSONL = 'manifest.jsonl'
-MANIFEST_JSON = 'manifest.json'
 
 # Top-level keys that are volatile run parameters and should not affect the
 # semantic config hash.
@@ -131,14 +127,13 @@ def compute_config_hash(cfg: Any,
     if exclude_keys:
         exclude.update(exclude_keys)
     if isinstance(cfg, dict):
-        semantic = {
-            k: v
-            for k, v in cfg.items() if k not in exclude
-        }
+        semantic = {k: v for k, v in cfg.items() if k not in exclude}
     else:
         semantic = cfg
     stripped = strip_secrets(semantic)
-    payload = json.dumps(stripped, sort_keys=True, ensure_ascii=False,
+    payload = json.dumps(stripped,
+                         sort_keys=True,
+                         ensure_ascii=False,
                          default=str)
     return 'sha256:' + hashlib.sha256(payload.encode('utf-8')).hexdigest()
 
@@ -239,7 +234,9 @@ def _fold_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
                 if pred.get('path') in removed_paths:
                     snapshot['predictions'].pop(key, None)
             for key, entries in list(snapshot['results'].items()):
-                kept = [e for e in entries if e.get('path') not in removed_paths]
+                kept = [
+                    e for e in entries if e.get('path') not in removed_paths
+                ]
                 if kept:
                     snapshot['results'][key] = kept
                 else:
@@ -248,25 +245,8 @@ def _fold_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
     return snapshot
 
 
-def _write_snapshot(work_dir: str, snapshot: Dict[str, Any]) -> None:
-    path = osp.join(work_dir, MANIFEST_JSON)
-    fd, tmp_path = tempfile.mkstemp(dir=work_dir, prefix='.manifest_',
-                                    suffix='.tmp')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(snapshot, f, ensure_ascii=False, indent=2,
-                      default=_json_default)
-        os.replace(tmp_path, path)
-    except Exception:
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
-
-
 def append_event(work_dir: str, event: Dict[str, Any]) -> Dict[str, Any]:
-    """Append one event to ``manifest.jsonl`` and refresh the snapshot."""
+    """Append one event to ``manifest.jsonl``."""
     os.makedirs(work_dir, exist_ok=True)
     event = dict(event)
     event.setdefault('ts', now_iso())
@@ -275,21 +255,11 @@ def append_event(work_dir: str, event: Dict[str, Any]) -> Dict[str, Any]:
     with _lock(work_dir):
         with open(jsonl_path, 'a', encoding='utf-8') as f:
             f.write(line + '\n')
-        events = _read_events(jsonl_path)
-        snapshot = _fold_events(events)
-        _write_snapshot(work_dir, snapshot)
     return event
 
 
 def load_manifest(work_dir: str) -> Optional[Dict[str, Any]]:
-    """Load the folded snapshot, falling back to folding the jsonl stream."""
-    path = osp.join(work_dir, MANIFEST_JSON)
-    if osp.exists(path):
-        try:
-            with open(path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception:
-            pass
+    """Fold the ``manifest.jsonl`` event stream into a snapshot."""
     jsonl_path = osp.join(work_dir, MANIFEST_JSONL)
     if osp.exists(jsonl_path):
         return _fold_events(_read_events(jsonl_path))
@@ -330,8 +300,7 @@ def rebuild_manifest(work_dir: str) -> Dict[str, Any]:
                     stats = meta.get('stats')
                 for suffix in ('.raw.jsonl.zst', '.raw.jsonl.gz',
                                '.raw.jsonl'):
-                    candidate = osp.join(model_dir,
-                                         dataset + suffix)
+                    candidate = osp.join(model_dir, dataset + suffix)
                     if osp.exists(candidate):
                         raw_rel = _rel(candidate, work_dir)
                         break
@@ -371,8 +340,7 @@ def rebuild_manifest(work_dir: str) -> Dict[str, Any]:
     summary_root = osp.join(work_dir, 'summary')
     if osp.isdir(summary_root):
         for fname in sorted(os.listdir(summary_root)):
-            if fname.startswith('summary_') and fname.endswith(
-                    '_details.md'):
+            if fname.startswith('summary_') and fname.endswith('_details.md'):
                 stem = fname[:-len('_details.md')]
                 paths = []
                 for ext in ('.csv', '.md', '_details.md'):
@@ -393,14 +361,4 @@ def rebuild_manifest(work_dir: str) -> Dict[str, Any]:
                     'status': 'success',
                 })
 
-    snapshot = _fold_events(events)
-    _write_snapshot(work_dir, snapshot)
-    return snapshot
-
-
-def last_summary_event(work_dir: str) -> Optional[Dict[str, Any]]:
-    snapshot = load_manifest(work_dir)
-    if not snapshot:
-        return None
-    summaries = snapshot.get('summaries') or []
-    return summaries[-1] if summaries else None
+    return _fold_events(events)

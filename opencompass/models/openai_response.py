@@ -289,7 +289,7 @@ class OpenAISDKResponse(OpenAI):
                         pass
 
                 if self.stream:
-                    timing_probe = {}
+                    timing_probe = {'start_time': t0}
                     reasoning_text, message_text, final_response = (
                         self._extract_stream_parts(response, timing_probe))
                     latency_ms = (time.perf_counter() - t0) * 1000
@@ -630,13 +630,28 @@ class OpenAISDKResponse(OpenAI):
             return reasoning_text
         return message_text
 
-    def _extract_stream_response(self, stream: Any) -> Tuple[str, Any]:
-        """Collect final text from a Responses API event stream."""
+    def _extract_stream_parts(
+            self,
+            stream: Any,
+            timing_probe: Optional[Dict[str,
+                                        Any]] = None) -> Tuple[str, str, Any]:
+        """Collect reasoning/text parts from a Responses API event stream."""
+        import time
+
         reasoning_content_chunks = []
         reasoning_summary_chunks = []
         reasoning_item_chunks = []
         message_chunks = []
         final_response = None
+        start_time = time.perf_counter()
+        if timing_probe is None:
+            timing_probe = {}
+        probe_start = timing_probe.get('start_time', start_time)
+
+        def mark_first_token():
+            if 'ttft_ms' not in timing_probe:
+                timing_probe['ttft_ms'] = (time.perf_counter() -
+                                           probe_start) * 1000
 
         for event in stream:
             event_type = self._get_value(event, 'type')
@@ -646,19 +661,22 @@ class OpenAISDKResponse(OpenAI):
                     'response.refusal.delta',
             }:
                 delta = self._get_value(event, 'delta')
-                if isinstance(delta, str):
+                if isinstance(delta, str) and delta:
+                    mark_first_token()
                     message_chunks.append(delta)
                 continue
 
             if event_type == 'response.reasoning_text.delta':
                 delta = self._get_value(event, 'delta')
-                if isinstance(delta, str):
+                if isinstance(delta, str) and delta:
+                    mark_first_token()
                     reasoning_content_chunks.append(delta)
                 continue
 
             if event_type == 'response.reasoning_summary_text.delta':
                 delta = self._get_value(event, 'delta')
-                if isinstance(delta, str):
+                if isinstance(delta, str) and delta:
+                    mark_first_token()
                     reasoning_summary_chunks.append(delta)
                 continue
 
@@ -669,32 +687,41 @@ class OpenAISDKResponse(OpenAI):
                 text = self._get_value(event, 'text')
                 if text is None:
                     text = self._get_value(event, 'refusal')
-                if isinstance(text, str):
+                if isinstance(text, str) and text:
+                    mark_first_token()
                     message_chunks.append(text)
                 continue
 
             if (event_type == 'response.reasoning_text.done'
                     and not reasoning_content_chunks):
                 text = self._get_value(event, 'text')
-                if isinstance(text, str):
+                if isinstance(text, str) and text:
+                    mark_first_token()
                     reasoning_content_chunks.append(text)
                 continue
 
             if (event_type == 'response.reasoning_summary_text.done'
                     and not reasoning_summary_chunks):
                 text = self._get_value(event, 'text')
-                if isinstance(text, str):
+                if isinstance(text, str) and text:
+                    mark_first_token()
                     reasoning_summary_chunks.append(text)
                 continue
 
             if (event_type == 'response.output_item.done'
                     and not message_chunks):
                 item = self._get_value(event, 'item')
-                if self._get_value(item, 'type') == 'message':
-                    message_chunks.extend(self._extract_content_text(item))
-                elif self._get_value(item, 'type') == 'reasoning':
-                    reasoning_item_chunks.extend(
-                        self._extract_reasoning_text(item))
+                item_type = self._get_value(item, 'type')
+                if item_type == 'message':
+                    chunks = self._extract_content_text(item)
+                    if chunks:
+                        mark_first_token()
+                    message_chunks.extend(chunks)
+                elif item_type == 'reasoning':
+                    chunks = self._extract_reasoning_text(item)
+                    if chunks:
+                        mark_first_token()
+                    reasoning_item_chunks.extend(chunks)
                 continue
 
             if event_type in {
@@ -710,18 +737,26 @@ class OpenAISDKResponse(OpenAI):
         if not reasoning_text:
             reasoning_text = ''.join(reasoning_summary_chunks)
         message_text = ''.join(message_chunks)
+
+        if final_response is not None and (not reasoning_text
+                                           and not message_text):
+            reasoning_text, message_text = self._extract_response_parts(
+                final_response)
+        return reasoning_text, message_text, final_response
+
+    def _extract_stream_response(self, stream: Any) -> Tuple[str, Any]:
+        """Collect final text from a Responses API event stream."""
+        reasoning_text, message_text, final_response = \
+            self._extract_stream_parts(stream)
         if reasoning_text:
             if message_text:
                 return reasoning_text + self.think_tag + message_text, \
                     final_response
             return reasoning_text, final_response
-
         if message_text:
             return message_text, final_response
-
         if final_response is not None:
             return self._extract_response_text(final_response), final_response
-
         return '', final_response
 
     def _extract_output_items(self, response: Any) -> Tuple[str, str]:

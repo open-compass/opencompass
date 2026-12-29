@@ -131,8 +131,6 @@ class TestOpenICLInferConcurrentTask(unittest.TestCase):
                     }
                 })
             ]],
-            'dump_res_length':
-            False,
             'poll_interval':
             0.1,
             'log_interval':
@@ -144,7 +142,6 @@ class TestOpenICLInferConcurrentTask(unittest.TestCase):
         task = OpenICLInferConcurrentTask(self.cfg)
         self.assertEqual(task.num_gpus, 0)
         self.assertEqual(task.num_procs, 1)
-        self.assertFalse(task.dump_res_length)
         self.assertEqual(task.poll_interval, 0.1)
         self.assertEqual(task.log_interval, 1.0)
         self.assertIsNotNone(task.logger)
@@ -163,7 +160,6 @@ class TestOpenICLInferConcurrentTask(unittest.TestCase):
         task = OpenICLInferConcurrentTask(cfg)
         self.assertEqual(task.num_gpus, 0)
         self.assertEqual(task.num_procs, 1)
-        self.assertFalse(task.dump_res_length)
         self.assertEqual(task.poll_interval, 1.0)
         self.assertEqual(task.log_interval, 30.0)
 
@@ -670,13 +666,57 @@ class TestOpenICLInferConcurrentTask(unittest.TestCase):
         self.assertEqual(call_args['min_out_len'], 10)
         self.assertEqual(call_args['max_seq_len'], 2048)
         self.assertEqual(call_args['model'], mock_model)
-        self.assertEqual(call_args['dump_res_length'], False)
 
     def tearDown(self):
         """Clean up test fixtures."""
         import shutil
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
+
+    def test_log_stats_summary(self):
+        """Test task-level stats summary prints per-dataset stats."""
+        task = OpenICLInferConcurrentTask(self.cfg)
+        task.logger = MagicMock()
+        task._dataset_stats = {
+            '[m/d1]': {
+                'model': 'm',
+                'dataset': 'd1',
+                'status': 'done',
+                'expected_total': 2,
+                'stats': {
+                    'total': 2,
+                    'success': 2,
+                    'error': 0,
+                    'error_by_type': {},
+                    'finish_reason': {
+                        'stop': 2
+                    },
+                },
+            },
+            '[m/d2]': {
+                'model': 'm',
+                'dataset': 'd2',
+                'status': 'fail',
+                'expected_total': 4,
+                'stats': {
+                    'total': 1,
+                    'success': 0,
+                    'error': 1,
+                    'error_by_type': {
+                        'timeout': 1
+                    },
+                    'finish_reason': {
+                        'error': 1
+                    },
+                },
+            },
+        }
+        task._log_stats_summary()
+        messages = [call.args[0] for call in task.logger.info.call_args_list]
+        self.assertEqual(messages[0], 'Infer task stats summary:')
+        self.assertTrue(any('[m/d1]' in msg for msg in messages))
+        self.assertTrue(any('status=fail' in msg for msg in messages))
+        self.assertTrue(any(msg.startswith('  [TOTAL]') for msg in messages))
 
 
 if __name__ == '__main__':

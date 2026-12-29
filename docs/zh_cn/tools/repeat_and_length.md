@@ -1,9 +1,9 @@
 # 重复输出与响应长度分析
 
-推理时增加 `--dump-res-length` 可以把回复长度信息写入预测。汇总阶段增加 `--analysis-repeat` 可以分析异常重复模式：
+推理时默认会在预测详情中记录回复长度信息（`--dump-pred-details` 默认开启）。汇总阶段增加 `--analysis-repeat` 可以分析异常重复模式：
 
 ```bash
-opencompass my_eval.py --dump-res-length --analysis-repeat
+opencompass my_eval.py --analysis-repeat
 ```
 
 分析已有结果可使用：

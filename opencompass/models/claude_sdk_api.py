@@ -316,7 +316,10 @@ class ClaudeSDK(BaseAPIModel):
         }
         stop_reason = None
         response_id = None
-        start_time = _time.perf_counter()
+        if timing_probe is not None and 'start_time' in timing_probe:
+            start_time = timing_probe['start_time']
+        else:
+            start_time = _time.perf_counter()
 
         for event in responses:
             event_type = cls._block_attr(event, 'type')
@@ -379,8 +382,16 @@ class ClaudeSDK(BaseAPIModel):
                 thinking = (delta.get('thinking')
                             if isinstance(delta, dict) else None)
                 if thinking:
+                    if (timing_probe is not None
+                            and 'ttft_ms' not in timing_probe):
+                        timing_probe['ttft_ms'] = (_time.perf_counter() -
+                                                   start_time) * 1000
                     thinking_chunks.append(thinking)
                 if text:
+                    if (timing_probe is not None
+                            and 'ttft_ms' not in timing_probe):
+                        timing_probe['ttft_ms'] = (_time.perf_counter() -
+                                                   start_time) * 1000
                     text_chunks.append(text)
 
         return (''.join(thinking_chunks), ''.join(text_chunks), usage,
@@ -442,14 +453,14 @@ class ClaudeSDK(BaseAPIModel):
                     api_params.update(self.claude_extra_kwargs)
 
                 responses = self.anthropic.messages.create(**api_params)
-                latency_ms = (time.perf_counter() - t0) * 1000
                 ttft_ms = None
 
                 if api_params.get('stream'):
-                    timing_probe = {}
+                    timing_probe = {'start_time': t0}
                     (reasoning, content, usage, stop_raw,
                      response_id) = self._extract_stream_parts(
                          responses, timing_probe)
+                    latency_ms = (time.perf_counter() - t0) * 1000
                     ttft_ms = timing_probe.get('ttft_ms')
                     raw_response = {
                         'id':
@@ -469,6 +480,7 @@ class ClaudeSDK(BaseAPIModel):
                         stop_raw,
                     }
                 else:
+                    latency_ms = (time.perf_counter() - t0) * 1000
                     reasoning, content = self._extract_response_parts(
                         responses)
                     stop_raw = self._block_attr(responses, 'stop_reason')

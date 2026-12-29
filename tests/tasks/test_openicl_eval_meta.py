@@ -17,16 +17,34 @@ class TestOpenICLEvalMeta(unittest.TestCase):
         os.makedirs(pred_dir)
         with open(os.path.join(pred_dir, 'ds.json'), 'w',
                   encoding='utf-8') as f:
-            json.dump({
-                'meta': {'schema_version': '2.0'},
-                'predictions': {
-                    '0': {'idx': 0, 'status': 'success', 'error': None,
-                          'prediction': {'content': 'a', 'reasoning': ''}},
-                    '1': {'idx': 1, 'status': 'error',
-                          'error': {'type': 'timeout'},
-                          'prediction': {'content': '', 'reasoning': ''}},
-                },
-            }, f)
+            json.dump(
+                {
+                    'meta': {
+                        'schema_version': '2.0'
+                    },
+                    'predictions': {
+                        '0': {
+                            'idx': 0,
+                            'status': 'success',
+                            'error': None,
+                            'prediction': {
+                                'content': 'a',
+                                'reasoning': ''
+                            }
+                        },
+                        '1': {
+                            'idx': 1,
+                            'status': 'error',
+                            'error': {
+                                'type': 'timeout'
+                            },
+                            'prediction': {
+                                'content': '',
+                                'reasoning': ''
+                            }
+                        },
+                    },
+                }, f)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -36,8 +54,12 @@ class TestOpenICLEvalMeta(unittest.TestCase):
         task.work_dir = self.dir
         task.model_cfg = {'abbr': 'm'}
         task.dataset_cfg = {'abbr': 'ds'}
-        task.cfg = {'config_ref': {'file': 'configs/x.py',
-                                   'hash': 'sha256:abc'}}
+        task.cfg = {
+            'config_ref': {
+                'file': 'configs/x.py',
+                'hash': 'sha256:abc'
+            }
+        }
         task.logger = MagicMock()
         task._save_results({'accuracy': 0.5})
 

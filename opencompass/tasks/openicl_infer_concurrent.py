@@ -1,10 +1,12 @@
 import argparse
+import json
 import os
 import os.path as osp
 import random
 import sys
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -19,9 +21,9 @@ from opencompass.registry import (ICL_INFERENCERS, ICL_PROMPT_TEMPLATES,
                                   ICL_RETRIEVERS, TASKS)
 from opencompass.tasks.base import BaseTask
 from opencompass.utils import (InferStatusManager, build_dataset_from_cfg,
-                               build_model_from_cfg, get_infer_output_path,
-                               get_logger, model_abbr_from_cfg,
-                               task_abbr_from_cfg)
+                               build_model_from_cfg, dataset_abbr_from_cfg,
+                               get_infer_output_path, get_logger,
+                               model_abbr_from_cfg, task_abbr_from_cfg)
 
 
 @dataclass
@@ -71,18 +73,15 @@ class OpenICLInferConcurrentTask(BaseTask):
         self.num_gpus = run_cfg.get('num_gpus', 0)
         self.num_procs = run_cfg.get('num_procs', 1)
         self.logger = get_logger()
-        self.dump_res_length = cfg.get('dump_res_length', False)
         self.dump_only_message_path = cfg.get('dump_only_message_path', None)
         self.poll_interval = cfg.get('poll_interval', 1.0)
         self.log_interval = cfg.get('log_interval', 30.0)
         # v2 prediction options (may also be set by cli/main.py)
         self.dump_pred_details = cfg.get('dump_pred_details', True)
-        self.prediction_format = cfg.get('prediction_format', 'v2')
         self.raw_store = cfg.get('raw_store', 'on')
-        self.raw_store_retries = cfg.get('raw_store_retries', False)
         self.on_infer_error = cfg.get('on_infer_error', 'record')
-        self.max_consecutive_errors = cfg.get('max_consecutive_errors', 50)
-        self.max_error_rate = cfg.get('max_error_rate', None)
+        self.max_error_rate = cfg.get('max_error_rate', 1.0)
+        self._dataset_stats: Dict[str, Dict[str, Any]] = {}
 
     def get_command(self, cfg_path, template):
         sys.path.append(os.getcwd())
@@ -106,6 +105,7 @@ class OpenICLInferConcurrentTask(BaseTask):
 
     def run(self, cur_model=None, cur_model_abbr=None):
         self.logger.info(f'Task {task_abbr_from_cfg(self.cfg)}')
+        self._dataset_stats = {}
         failed_tasks = []
         for model_cfg, dataset_cfgs in zip(self.model_cfgs, self.dataset_cfgs):
 
@@ -193,14 +193,10 @@ class OpenICLInferConcurrentTask(BaseTask):
         self._set_default_value(inferencer_cfg, 'min_out_len',
                                 model_cfg.get('min_out_len', None))
         inferencer_cfg['max_seq_len'] = model_cfg.get('max_seq_len')
-        inferencer_cfg['dump_res_length'] = self.dump_res_length
         inferencer_cfg['dump_only_message_path'] = self.dump_only_message_path
         inferencer_cfg['dump_pred_details'] = self.dump_pred_details
-        inferencer_cfg['prediction_format'] = self.prediction_format
         inferencer_cfg['raw_store'] = self.raw_store
-        inferencer_cfg['raw_store_retries'] = self.raw_store_retries
         inferencer_cfg['on_infer_error'] = self.on_infer_error
-        inferencer_cfg['max_consecutive_errors'] = self.max_consecutive_errors
         inferencer_cfg['max_error_rate'] = self.max_error_rate
         inferencer = ICL_INFERENCERS.build(inferencer_cfg)
         try:
@@ -267,9 +263,134 @@ class OpenICLInferConcurrentTask(BaseTask):
         except Exception as e:
             self.logger.warning(f'Failed to append manifest infer event: {e}')
 
+    @staticmethod
+    def _model_dataset_labels(model_cfg, dataset_cfg):
+        try:
+            model_name = model_abbr_from_cfg(model_cfg)
+        except Exception:
+            model_name = str(model_cfg.get('abbr') or 'unknown_model')
+        try:
+            dataset_name = dataset_abbr_from_cfg(dataset_cfg)
+        except Exception:
+            dataset_name = str(dataset_cfg.get('abbr') or 'unknown_dataset')
+        return model_name, dataset_name
+
+    def _record_dataset_stats(self,
+                              task_name,
+                              model_cfg,
+                              dataset_cfg,
+                              status_value,
+                              inferencer=None,
+                              out_path=None,
+                              expected_total=None):
+        stats = getattr(inferencer, 'last_stats', None)
+        if not isinstance(stats, dict):
+            stats = None
+            if out_path and osp.exists(out_path):
+                try:
+                    from opencompass.utils.prediction import \
+                        load_prediction_meta
+                    meta = load_prediction_meta(out_path) or {}
+                    candidate = meta.get('stats')
+                    if isinstance(candidate, dict):
+                        stats = candidate
+                except Exception:
+                    stats = None
+        if expected_total is None and inferencer is not None:
+            expected_total = getattr(inferencer, 'last_expected_total', None)
+        if expected_total is None and inferencer is not None:
+            tracker = getattr(inferencer, 'progress_tracker', None)
+            expected_total = getattr(tracker, 'total', None)
+        model_name, dataset_name = self._model_dataset_labels(
+            model_cfg, dataset_cfg)
+        self._dataset_stats[task_name] = {
+            'model': model_name,
+            'dataset': dataset_name,
+            'status': status_value,
+            'expected_total': expected_total,
+            'stats': stats,
+        }
+
+    def _log_stats_summary(self):
+        if not self._dataset_stats:
+            self.logger.info(
+                'Infer task stats summary: no dataset task executed.')
+        else:
+            self.logger.info('Infer task stats summary:')
+            agg_expected = 0
+            agg_processed = 0
+            agg_success = 0
+            agg_error = 0
+            has_aggregate = False
+            for entry in self._dataset_stats.values():
+                name = f"{entry.get('model')}/{entry.get('dataset')}"
+                status_value = entry.get('status')
+                expected = entry.get('expected_total')
+                stats = entry.get('stats')
+                if not isinstance(stats, dict):
+                    self.logger.info(f'  [{name}] status={status_value} '
+                                     f'expected_total={expected} stats=None')
+                    continue
+                processed = stats.get('total')
+                success = stats.get('success')
+                error = stats.get('error')
+                if isinstance(expected, (int, float)) and expected > 0:
+                    error_rate = (error or 0) / expected
+                    rate_label = 'expected'
+                elif isinstance(processed, (int, float)) and processed > 0:
+                    error_rate = (error or 0) / processed
+                    rate_label = 'processed'
+                else:
+                    error_rate = None
+                    rate_label = ''
+                rate_str = (f'{error_rate:.4f} ({rate_label})'
+                            if error_rate is not None else 'N/A')
+                self.logger.info(
+                    f'  [{name}] status={status_value} '
+                    f'expected_total={expected} processed={processed} '
+                    f'success={success} error={error} error_rate={rate_str}')
+                self.logger.info(
+                    '    stats=' +
+                    json.dumps(stats, ensure_ascii=False, sort_keys=True))
+                agg_expected += int(expected) if isinstance(
+                    expected, (int, float)) else 0
+                agg_processed += int(processed) if isinstance(
+                    processed, (int, float)) else 0
+                agg_success += int(success) if isinstance(
+                    success, (int, float)) else 0
+                agg_error += int(error) if isinstance(error,
+                                                      (int, float)) else 0
+                has_aggregate = True
+            if has_aggregate and len(self._dataset_stats) > 1:
+                if agg_expected > 0:
+                    total_rate = f'{agg_error / agg_expected:.4f} (expected)'
+                elif agg_processed > 0:
+                    total_rate = (
+                        f'{agg_error / agg_processed:.4f} (processed)')
+                else:
+                    total_rate = 'N/A'
+                self.logger.info(
+                    f'  [TOTAL] expected_total={agg_expected} '
+                    f'processed={agg_processed} success={agg_success} '
+                    f'error={agg_error} error_rate={total_rate}')
+        self.logger.info(f'  [CONFIG] max_error_rate={self.max_error_rate} '
+                         f'on_infer_error={self.on_infer_error}')
+
     def _run_dataset_task(self, model_cfg, dataset_cfg, tokens, max_workers,
                           progress: _ProgressTracker,
                           status: InferStatusManager):
+        try:
+            task_name = task_abbr_from_cfg({
+                'models': [model_cfg],
+                'datasets': [[dataset_cfg]],
+            })
+        except Exception:
+            model_name, dataset_name = self._model_dataset_labels(
+                model_cfg, dataset_cfg)
+            task_name = f'[{model_name}/{dataset_name}]'
+        inferencer = None
+        out_path = None
+        status_value = 'fail'
         try:
             model = self.model
             if model.is_api:
@@ -317,13 +438,23 @@ class OpenICLInferConcurrentTask(BaseTask):
                     infer_cfg['ice_template'])
             inferencer.inference(retriever, **infer_kwargs)
         except Exception as e:
-            import traceback
             status.update(status='fail')
             trace = '\n'.join(traceback.format_exception(e))
             self.logger.error(f'Infer failed with\n{trace}')
         else:
+            status_value = 'done'
             status.update(status='done')
             self._record_infer_manifest(model_cfg, dataset_cfg, out_path)
+        finally:
+            self._record_dataset_stats(
+                task_name,
+                model_cfg,
+                dataset_cfg,
+                status_value,
+                inferencer=inferencer,
+                out_path=out_path,
+                expected_total=progress.total,
+            )
 
     def _remaining_total(self, running: List[_RunningTask],
                          max_pending_samples: int) -> int:
@@ -354,6 +485,16 @@ class OpenICLInferConcurrentTask(BaseTask):
             status_entries[task_name] = InferStatusManager(
                 self.work_dir, model_cfg, dataset_cfg)
             status_entries[task_name].update(status='pending')
+            model_name, dataset_name = self._model_dataset_labels(
+                model_cfg, dataset_cfg)
+            self._dataset_stats.setdefault(
+                task_name, {
+                    'model': model_name,
+                    'dataset': dataset_name,
+                    'status': 'pending',
+                    'expected_total': None,
+                    'stats': None,
+                })
 
         max_parallel_ds = min(len(pending), 32) or 1
         with ThreadPoolExecutor(max_workers=max_parallel_ds) as executor:
@@ -438,6 +579,15 @@ if __name__ == '__main__':
     cfg = Config.fromfile(args.config)
     start_time = time.time()
     inferencer = OpenICLInferConcurrentTask(cfg)
-    inferencer.run()
-    end_time = time.time()
-    get_logger().info(f'time elapsed: {end_time - start_time:.2f}s')
+    exit_code = 0
+    try:
+        inferencer.run()
+    except Exception:
+        get_logger().error(traceback.format_exc())
+        exit_code = 1
+    finally:
+        inferencer._log_stats_summary()
+        end_time = time.time()
+        get_logger().info(f'time elapsed: {end_time - start_time:.2f}s')
+    if exit_code:
+        sys.exit(exit_code)

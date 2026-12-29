@@ -66,8 +66,6 @@ class OpenICLEvalTask(BaseTask):
             for c in sum(self.dataset_cfgs, []))
         self.dump_details = (cfg.get('eval', {}).get('runner', {}).get(
             'task', {}).get('dump_details', False))
-        self.cal_extract_rate = (cfg.get('eval', {}).get('runner', {}).get(
-            'task', {}).get('cal_extract_rate', False))
         self.exclude_infer_errors = (cfg.get('eval', {}).get('runner', {}).get(
             'task', {}).get('exclude_infer_errors', False))
 
@@ -331,10 +329,6 @@ class OpenICLEvalTask(BaseTask):
                         pred_dicts,
                     )
 
-                    # Calculate extraction rate if needed
-                    if self.cal_extract_rate and details is not None:
-                        result['extract_rate'] = self.extract_rate(result)
-
                     # Calculate BPB if applicable
                     if pred_dicts and 'BPB' in pred_dicts[0].get(
                             list(pred_dicts[0].keys())[0], {}):
@@ -422,25 +416,6 @@ class OpenICLEvalTask(BaseTask):
                 })
         except Exception as e:
             self.logger.warning(f'Failed to append manifest event: {e}')
-
-    def extract_rate(self, results):
-        """This function is designed for calculating the extraction rate.
-
-        Args:
-            results (dict): The result dict, include the information
-        """
-        details = results['details']
-        details_list = list(details.values())
-        invalid_extractions = []
-        for item in details_list:
-            try:
-                invalid_extractions.extend(
-                    [item] if not item['predictions'] else [])
-            except KeyError as e:
-                self.logger.warning(f'Skip {e} due to: {item}')
-                raise KeyError
-        success_rate = 100 - len(invalid_extractions) / len(details) * 100
-        return success_rate
 
     def format_details(
         self,

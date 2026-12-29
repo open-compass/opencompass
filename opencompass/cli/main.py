@@ -147,11 +147,6 @@ def parse_args():
         default=True,
         type=lambda x: False if x and x.lower() == 'false' else True
     )
-    parser.add_argument('--dump-res-length',
-                        help='dump the length of model responses '
-                        '(compatibility alias of --dump-pred-details true)',
-                        action='store_true',
-                        default=False)
     parser.add_argument(
         '-f',
         '--force',
@@ -160,11 +155,6 @@ def parse_args():
         choices=['infer', 'eval', 'error'],
         default=None,
         type=str)
-    parser.add_argument('--force-backup',
-                        help='When using -f, move old files to '
-                        '<work_dir>/.overwritten/<ts>/ instead of deleting.',
-                        action='store_true',
-                        default=False)
     parser.add_argument(
         '--dump-pred-details',
         help='Whether to dump prediction details (usage/cost/timing). '
@@ -173,31 +163,15 @@ def parse_args():
         const=True,
         default=None,
         type=lambda x: False if x and x.lower() == 'false' else True)
-    parser.add_argument('--pred-format',
-                        help='Prediction file format: v2 (default) or '
-                        'legacy (strict v1 shape).',
-                        choices=['v2', 'legacy'],
-                        default=None,
-                        type=str)
     parser.add_argument('--raw-store',
                         help='Raw response store: on (default) or off.',
                         choices=['on', 'off'],
                         default=None,
                         type=str)
-    parser.add_argument('--raw-store-retries',
-                        help='Also store responses of failed retry attempts.',
-                        action='store_true',
-                        default=False)
     parser.add_argument('--analysis-repeat',
                         help='Analyze repeated predictions in viz stage.',
                         action='store_true',
                         default=False)
-    parser.add_argument(
-        '--dump-extract-rate',
-        help='Whether to dump the evaluation details, including the '
-        'correctness of each sample, bpb, etc.',
-        action='store_true',
-    )
     # for evaluation with multiple runs
     parser.add_argument('--dataset-num-runs',
         help='How many runs for one dataset',
@@ -341,13 +315,12 @@ def main():
     from opencompass.utils.force_rerun import apply_force, validate_force_args
     effective_force = validate_force_args(args.force, args.mode, args.reuse,
                                           logger)
-    if effective_force and args.mode in ['all', 'infer']:
+    if effective_force:
         apply_force(
             cfg['work_dir'],
             cfg.get('models', []),
             cfg.get('datasets', []),
             effective_force,
-            backup=args.force_backup,
             logger=logger,
         )
 
@@ -423,9 +396,6 @@ def main():
             for task in tasks:
                 cfg.attack.dataset = task.datasets[0][0].abbr
                 task.attack = cfg.attack
-        if args.dump_res_length:
-            for task in tasks:
-                task.dump_res_length = True
         if args.dump_only_message_path:
             for task in tasks:
                 task.dump_only_message_path = args.dump_only_message_path
@@ -436,25 +406,14 @@ def main():
             pred_details = args.dump_pred_details
         else:
             pred_details = infer_task_cfg.get('dump_pred_details', True)
-        if args.dump_res_length:
-            pred_details = True
-        pred_format = (args.pred_format if args.pred_format is not None else
-                       infer_task_cfg.get('prediction_format', 'v2'))
         raw_store = (args.raw_store if args.raw_store is not None else
                      infer_task_cfg.get('raw_store', 'on'))
-        raw_store_retries = (args.raw_store_retries
-                             or infer_task_cfg.get('raw_store_retries',
-                                                   False))
         for task in tasks:
             task.dump_pred_details = pred_details
-            task.prediction_format = pred_format
             task.raw_store = raw_store
-            task.raw_store_retries = raw_store_retries
             task.on_infer_error = infer_task_cfg.get('on_infer_error',
                                                      'record')
-            task.max_consecutive_errors = infer_task_cfg.get(
-                'max_consecutive_errors', 50)
-            task.max_error_rate = infer_task_cfg.get('max_error_rate', None)
+            task.max_error_rate = infer_task_cfg.get('max_error_rate', 1.0)
         infer_tasks = tasks
         infer_runner = runner
 
@@ -476,8 +435,6 @@ def main():
                         'space to save all the evaluation details. '
                         'Set --dump-eval-details False to skip the details dump')
             cfg.eval.runner.task.dump_details = True
-        if args.dump_extract_rate:
-            cfg.eval.runner.task.cal_extract_rate = True
         if args.partition is not None:
             if RUNNERS.get(cfg.eval.runner.type) == SlurmRunner:
                 cfg.eval.runner.partition = args.partition

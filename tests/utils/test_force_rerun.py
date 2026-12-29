@@ -56,9 +56,8 @@ class TestForceRerun(unittest.TestCase):
 
         paths = collect_force_paths(self.dir, [self.model_cfg], [self.ds_cfg],
                                     'infer')
-        self.assertEqual(
-            set(paths),
-            {pred, raw, shard, tmp, res, res_replica, res_judge})
+        self.assertEqual(set(paths),
+                         {pred, raw, shard, tmp, res, res_replica, res_judge})
         self.assertNotIn(other, paths)
         self.assertNotIn(res_other, paths)
 
@@ -72,41 +71,120 @@ class TestForceRerun(unittest.TestCase):
         self.assertFalse(os.path.exists(pred))
         self.assertFalse(os.path.exists(raw))
         self.assertTrue(os.path.exists(other))
+        backup_preds = [
+            name for name in os.listdir(os.path.dirname(pred))
+            if name.startswith('gsm8k.json.bak.')
+        ]
+        backup_raws = [
+            name for name in os.listdir(os.path.dirname(raw))
+            if name.startswith('gsm8k.raw.jsonl.gz.bak.')
+        ]
+        self.assertEqual(len(backup_preds), 1)
+        self.assertEqual(len(backup_raws), 1)
         manifest = load_manifest(self.dir)
         self.assertEqual(len(manifest['removed']), 1)
-        self.assertEqual(manifest['removed'][0]['force'], 'infer')
+        event = manifest['removed'][0]
+        self.assertEqual(event['force'], 'infer')
+        self.assertTrue(event['backup'])
+        self.assertTrue(event['backup_suffix'].startswith('.bak.'))
+        self.assertEqual(len(event['backup_paths']), 2)
 
-    def test_apply_force_backup(self):
+    def test_apply_force_backup_collision(self):
         pred = self._touch('predictions', 'm', 'gsm8k.json')
-        apply_force(self.dir, [self.model_cfg], [self.ds_cfg], 'infer',
-                    backup=True)
-        self.assertFalse(os.path.exists(pred))
-        backup_root = os.path.join(self.dir, '.overwritten')
-        self.assertTrue(os.path.isdir(backup_root))
-        found = []
-        for root, _, files in os.walk(backup_root):
-            found.extend(files)
-        self.assertIn('gsm8k.json', found)
+        apply_force(self.dir, [self.model_cfg], [self.ds_cfg], 'infer')
+        self._touch('predictions', 'm', 'gsm8k.json')
+        apply_force(self.dir, [self.model_cfg], [self.ds_cfg], 'infer')
+        backups = [
+            name for name in os.listdir(os.path.dirname(pred))
+            if 'gsm8k.json.bak.' in name
+        ]
+        self.assertEqual(len(backups), 2)
+
+    def test_apply_force_error_filters_tmp_without_final(self):
+        pred_dir = os.path.join(self.dir, 'predictions', 'm')
+        os.makedirs(pred_dir, exist_ok=True)
+        tmp_path = os.path.join(pred_dir, 'tmp_gsm8k.jsonl')
+        records = [
+            {
+                'idx': 0,
+                'status': 'success',
+                'error': None
+            },
+            {
+                'idx': 1,
+                'status': 'error',
+                'error': {
+                    'type': 'timeout'
+                }
+            },
+            {
+                'idx': 2,
+                'status': 'success',
+                'error': None
+            },
+        ]
+        with open(tmp_path, 'w', encoding='utf-8') as f:
+            for record in records:
+                f.write(json.dumps(record) + '\n')
+        apply_force(self.dir, [self.model_cfg], [self.ds_cfg], 'error')
+        self.assertTrue(os.path.exists(tmp_path))
+        with open(tmp_path, encoding='utf-8') as f:
+            kept = [json.loads(line) for line in f if line.strip()]
+        self.assertEqual([r['idx'] for r in kept], [0, 2])
+        backups = [
+            name for name in os.listdir(pred_dir)
+            if name.startswith('tmp_gsm8k.jsonl.bak.')
+        ]
+        self.assertEqual(len(backups), 1)
+        with open(os.path.join(pred_dir, backups[0]), encoding='utf-8') as f:
+            old = [json.loads(line) for line in f if line.strip()]
+        self.assertEqual(len(old), 3)
 
     def test_apply_force_error_keeps_success_in_tmp(self):
         pred_dir = os.path.join(self.dir, 'predictions', 'm')
         os.makedirs(pred_dir, exist_ok=True)
         pred_path = os.path.join(pred_dir, 'gsm8k.json')
         with open(pred_path, 'w', encoding='utf-8') as f:
-            json.dump({
-                'meta': {'schema_version': '2.0'},
-                'predictions': {
-                    '0': {'idx': 0, 'status': 'success', 'error': None,
-                          'prediction': {'content': 'ok', 'reasoning': ''}},
-                    '1': {'idx': 1, 'status': 'error',
-                          'error': {'type': 'timeout'},
-                          'prediction': {'content': '', 'reasoning': ''}},
-                },
-            }, f)
+            json.dump(
+                {
+                    'meta': {
+                        'schema_version': '2.0'
+                    },
+                    'predictions': {
+                        '0': {
+                            'idx': 0,
+                            'status': 'success',
+                            'error': None,
+                            'prediction': {
+                                'content': 'ok',
+                                'reasoning': ''
+                            }
+                        },
+                        '1': {
+                            'idx': 1,
+                            'status': 'error',
+                            'error': {
+                                'type': 'timeout'
+                            },
+                            'prediction': {
+                                'content': '',
+                                'reasoning': ''
+                            }
+                        },
+                    },
+                }, f)
         res = self._touch('results', 'm', 'gsm8k.json')
         apply_force(self.dir, [self.model_cfg], [self.ds_cfg], 'error')
         self.assertFalse(os.path.exists(pred_path))
         self.assertFalse(os.path.exists(res))
+        self.assertTrue(
+            any(
+                name.startswith('gsm8k.json.bak.')
+                for name in os.listdir(pred_dir)))
+        self.assertTrue(
+            any(
+                name.startswith('gsm8k.json.bak.')
+                for name in os.listdir(os.path.dirname(res))))
         tmp_path = os.path.join(pred_dir, 'tmp_gsm8k.jsonl')
         self.assertTrue(os.path.exists(tmp_path))
         with open(tmp_path, encoding='utf-8') as f:

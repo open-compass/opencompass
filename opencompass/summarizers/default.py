@@ -17,8 +17,7 @@ from mmengine import ConfigDict
 from opencompass.utils import (LarkReporter, dataset_abbr_from_cfg,
                                get_infer_output_path, get_logger,
                                model_abbr_from_cfg)
-from opencompass.utils.manifest import (append_event, compute_config_hash,
-                                        last_summary_event)
+from opencompass.utils.manifest import append_event, compute_config_hash
 from opencompass.utils.prediction import (load_prediction_meta, merge_stats,
                                           prediction_meta_hash)
 from opencompass.utils.prompt import get_prompt_hash
@@ -543,21 +542,6 @@ class DefaultSummarizer:
 
         # input digest (result files + prediction meta) for manifest
         input_digest, input_count = self._compute_input_digest()
-
-        # idempotency: skip if the previous successful summary used the
-        # exact same inputs and its files still exist
-        last_event = last_summary_event(self.work_dir)
-        if (output_path is None and last_event
-                and last_event.get('status') == 'success'
-                and last_event.get('input_digest') == input_digest):
-            last_paths = last_event.get('paths') or []
-            if last_paths and all(
-                    osp.exists(osp.join(self.work_dir, p))
-                    for p in last_paths):
-                self.logger.info(
-                    'Summary inputs unchanged (digest match); '
-                    'skip regenerating summary.')
-                return
 
         # output to screen
         print(tabulate.tabulate(table, headers='firstrow', floatfmt='.2f'))

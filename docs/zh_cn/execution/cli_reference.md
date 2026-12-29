@@ -56,9 +56,7 @@ opencompass --help
 | 参数                           | 默认值  | 说明                                                                                                    |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------- |
 | `--dump-eval-details [BOOL]`   | `True`  | 保存逐样本评测明细。使用 `--dump-eval-details False` 可以关闭；省略参数值时仍为 `True`。                |
-| `--dump-res-length`            | `False` | 向推理任务传入响应长度统计开关；是否支持取决于所用 Inferencer。                                         |
 | `--dump-only-message-path DIR` | 无      | 仅导出构造后的消息而不执行模型请求，当前仅支持 `GenInferencer`。                                        |
-| `--dump-extract-rate`          | `False` | 要求评测任务计算并保存答案抽取率。                                                                      |
 | `--analysis-repeat`            | `False` | 在汇总阶段分析重复预测，并写入重复输出分析文件。                                                        |
 | `--dataset-num-runs N`         | `1`     | 在 CLI 快捷配置模式下，将加载的数据集配置中的 `n` 和 `k` 统一设为 `N`；显式传入配置文件时不应用此参数。 |
 
