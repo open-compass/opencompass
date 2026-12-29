@@ -50,7 +50,15 @@ class MRCREvaluator(BaseEvaluator):
             answer = gold['answer']
             prefix = gold['prefix']
 
-            if not pred.startswith(prefix):
+            # API predictions can prepend reasoning separated by </think>.
+            # Preserve plain answers that already start with the hash.
+            final_answer = pred
+            if not prefix or not pred.startswith(prefix):
+                _, think_end, answer_text = pred.partition('</think>')
+                if think_end:
+                    final_answer = answer_text.lstrip()
+
+            if not final_answer.startswith(prefix):
                 scores.append(0.0)
                 details.append({
                     'pred': pred,
@@ -59,7 +67,7 @@ class MRCREvaluator(BaseEvaluator):
                 })
                 continue
 
-            stripped_pred = pred[len(prefix):]
+            stripped_pred = final_answer[len(prefix):]
             stripped_answer = answer[len(prefix):]
             ratio = difflib.SequenceMatcher(None, stripped_pred,
                                             stripped_answer).ratio()
