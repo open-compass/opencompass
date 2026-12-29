@@ -1,5 +1,6 @@
 import sys
 import unittest
+from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -21,6 +22,16 @@ def fake_verify_with_skipped(prediction, reference, timeout=10):
 
 
 class TestMathVerifyEvaluator(unittest.TestCase):
+
+    @unittest.skipUnless(find_spec('math_verify'), 'requires math_verify')
+    def test_interval_prediction_for_inequality_reference(self):
+        result = MATHVerifyEvaluator().score(
+            [r'$\boxed{(0,1)}$', r'$\boxed{(0,2)}$'],
+            ['0 < x < 1', '0 < x < 1'])
+
+        self.assertEqual(result['accuracy'], 50.0)
+        self.assertEqual([d['correct'] for d in result['details']],
+                         [True, False])
 
     def _mock_math_verify_deps(self):
         return patch.dict(
