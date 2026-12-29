@@ -260,6 +260,9 @@ class DS1000Evaluator(BaseEvaluator):
                     # if the generated code is not correct
                     result = pickle.load(open(f'result/result_{i}.pkl', 'rb'))
                     pass_flag = test_module.test(result, ans) == 1
+                    if not pass_flag:
+                        # every test case must pass, not only the last one
+                        return chdir_return(cwd, False)
                 except Exception:
                     # return False if stringTest error
                     return chdir_return(cwd, False)
