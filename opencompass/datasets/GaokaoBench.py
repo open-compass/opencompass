@@ -42,6 +42,13 @@ class GaokaoBenchEvaluator(BaseEvaluator):
         self.question_type = question_type
 
     def do_predictions_postprocess(self, model_output, answer_lenth=None):
+        if self.question_type in ('single_choice', 'multi_choice',
+                                  'five_out_of_seven'):
+            # Keep the original fallback if any answer is unterminated.
+            blocks = re.findall(r'【答案】.*?<eoa>', model_output, re.DOTALL)
+            if blocks and len(blocks) == model_output.count('【答案】'):
+                model_output = ''.join(blocks)
+
         if self.question_type == 'single_choice':
             model_answer = []
             temp = re.findall(r'[A-D]', model_output[::-1])
