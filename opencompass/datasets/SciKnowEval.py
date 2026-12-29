@@ -82,7 +82,7 @@ def answer_cleansing(
     prediction = re.findall(options_str, prediction)
 
     if len(prediction) == 0:
-        prediction = []
+        return ''
     else:
         # If there is a "label" and its length is 1,
         # process prediction accordingly
