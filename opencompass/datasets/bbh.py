@@ -41,7 +41,9 @@ def bbh_mcq_postprocess(text: str) -> str:
     if choices:
         return choices[-1]
 
-    ans = text.split('answer is ', 1)[-1].strip()
+    # Stop at the next "answer is " so later prose cannot override it.
+    ans_parts = text.split('answer is ', 2)
+    ans = (ans_parts[1] if len(ans_parts) > 1 else ans_parts[0]).strip()
     match = re.search(r'\(([A-Z])\)*', ans)
     if match:
         return match.group(1)

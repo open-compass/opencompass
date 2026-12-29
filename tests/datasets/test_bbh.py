@@ -103,6 +103,37 @@ class TestBBHMcq(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(bbh_mcq_postprocess(text), expected)
 
+    def test_mcq_postprocess_fallback_stops_at_next_answer_marker(self):
+        for text in [
+                'So the answer is C as he left first. The answer is not (B).',
+                'The answer is C and I am sure this answer is right, '
+                'unlike (B).',
+                'So the answer is C as he left first. The answer is not (B). '
+                'The answer is also not (D).',
+                '  So the answer is C as he left first. '
+                'The answer is not (B).  ',
+                'So the answer is (C) as he left first. '
+                'The answer is not (B).',
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bbh_mcq_postprocess(text), 'C')
+
+    def test_mcq_postprocess_fallback_ignores_non_matching_lead_in(self):
+        for text, expected in [
+            ('The answer is: not (B). The answer is C as he left first.', 'C'),
+            ('I wonder what the answer is:\n'
+             'The answer is A Beautiful Mind (C).', 'C'),
+            ('My initial answer is: option (A). '
+             'My final answer is option (C).', 'C'),
+            ('Here is what the answer is: '
+             'the correct answer is option (C).', 'C'),
+            ('I wonder what the answer is. '
+             'The answer is A Beautiful Mind (C).', 'C'),
+            ("The answer isn't (A), the answer is A Beautiful Mind (C).", 'C'),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bbh_mcq_postprocess(text), expected)
+
     def test_mcq_postprocess_keeps_single_answer_behaviour(self):
         self.assertEqual(bbh_mcq_postprocess('So the answer is (A).'), 'A')
         self.assertEqual(bbh_mcq_postprocess('(A)'), 'A')
