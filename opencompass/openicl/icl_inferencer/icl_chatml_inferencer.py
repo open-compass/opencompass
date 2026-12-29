@@ -126,35 +126,31 @@ class ChatMLInferencer(BaseInferencer):
             retriever,
             ice_template=ice_template,
             prompt_template=prompt_template)
-        prompt_list = list(zip(prompt_list, gold_ans))
-        # 3.1 Fetch and zip prompt & gold answer if output column exists
-        ds_reader = retriever.dataset_reader
 
         # Create tmp json file for saving intermediate results and future
         # resuming
-        index = 0
         tmp_jsonl_filename = Path('tmp_' + output_json_filename).with_suffix(
             '.jsonl').name
         tmp_jsonl_filepath = Path(output_json_filepath) / tmp_jsonl_filename
         tmp_result_dict = output_handler.restore_from_jsonl(
             output_json_filepath, tmp_jsonl_filename)
-        index = len(tmp_result_dict)
 
         # 4. Wrap prompts with Dataloader
         logger.info('Starting build dataloader')
-        dataloader = self.get_dataloader(prompt_list[index:], self.batch_size)
+        dataloader = self._get_pending_dataloader(prompt_list, tmp_result_dict,
+                                                  self.batch_size)
 
         # 5. Inference for prompts in each batch
         logger.info('Starting inference process...')
 
         start_time_stamp = time.time()
         num_sample = 0
-        for datum in tqdm(dataloader, disable=not self.is_main_process):
-            if ds_reader.output_column:
-                entry, golds = list(zip(*datum))
+        for indices in tqdm(dataloader, disable=not self.is_main_process):
+            entry = [prompt_list[i] for i in indices]
+            if retriever.dataset_reader.output_column:
+                golds = [gold_ans[i] for i in indices]
             else:
-                entry = datum
-                golds = [None for _ in range(len(entry))]
+                golds = [None] * len(indices)
             # 5-1. Inference with local model
             extra_gen_kwargs = {}
             sig = inspect.signature(self.model.generate)
@@ -171,23 +167,24 @@ class ChatMLInferencer(BaseInferencer):
             num_return_sequences = getattr(self.model, 'generation_kwargs',
                                            {}).get('num_return_sequences', 1)
             # 5-3. Save current output
-            for prompt, prediction, gold in zip(
-                    parsed_entries, batched(generated, num_return_sequences),
-                    golds):
+            for index, prompt, prediction, gold in zip(
+                    indices, parsed_entries,
+                    batched(generated, num_return_sequences), golds):
                 if num_return_sequences == 1:
                     prediction = prediction[0]
                 output_handler.save_results(prompt,
                                             prediction,
                                             index,
                                             gold=gold)
-                index = index + 1
 
             # 5-4. Save intermediate results
-            if (self.save_every is not None and index % self.save_every == 0
+            completed = len(output_handler.results_dict)
+            if (self.save_every is not None
+                    and completed % self.save_every == 0
                     and self.is_main_process):
                 output_handler.write_to_jsonl(output_json_filepath,
                                               tmp_jsonl_filename)
-            num_sample += len(datum)
+            num_sample += len(indices)
 
         end_time_stamp = time.time()
 
@@ -212,8 +209,8 @@ class ChatMLInferencer(BaseInferencer):
                 f.write(json.dumps(time_dict) + '\n')
 
         return [
-            sample['prediction']
-            for sample in output_handler.results_dict.values()
+            output_handler.results_dict[str(i)]['prediction']
+            for i in range(len(prompt_list))
         ]
 
     def get_generation_prompt_list_from_retriever_indices(

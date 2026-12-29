@@ -258,6 +258,44 @@ class TestAgentInferencer(unittest.TestCase):
     def test_chat_resume_last(self):
         self._check_resume(ChatInferencer, 'last')
 
+    def test_agent_resume_skips_completed_later_sample(self):
+        mode = 'every'
+        model = self._model('after-')
+        inferencer = self._inferencer(AgentInferencer, model, self.directory,
+                                      mode)
+        old = self._expected(mode, 1, 'before-')
+        handler = AgentInferencerOutputHandler()
+        handler.results_dict['1'] = old
+        handler.write_to_jsonl(self.directory, 'tmp_results.jsonl')
+
+        results = inferencer.inference(self.retriever)
+        self.assertEqual([call.args[0] for call in model.chat.call_args_list],
+                         self._prompts(mode, [0]))
+        self.assertEqual(results, {
+            '0': self._expected(mode, 0, 'after-'),
+            '1': old
+        })
+        self._assert_finished(self.directory, 'results.json', results)
+
+    def test_chat_resume_keeps_all_turns_under_one_sample_id(self):
+        mode = 'every_with_gt'
+        model = self._model('after-')
+        inferencer = self._inferencer(ChatInferencer, model, self.directory,
+                                      mode)
+        handler = ChatOutputHandler()
+        for prompt in self._prompts(mode, [1]):
+            handler.save_multiround_results(prompt, 'saved', 1, gold='gold')
+        handler.write_to_jsonl(self.directory, 'tmp_results.jsonl')
+
+        results = inferencer.inference(self.retriever)
+        calls = model.generate_from_template.call_args_list
+        self.assertEqual([call.args[0][0][-1]['content'] for call in calls],
+                         self._prompts(mode, [0]))
+        self.assertEqual(results['0']['origin_prompt'],
+                         self._prompts(mode, [0]))
+        self.assertEqual(results['1'], handler.results_dict['1'])
+        self._assert_finished(self.directory, 'results.json', results)
+
 
 if __name__ == '__main__':
     unittest.main()

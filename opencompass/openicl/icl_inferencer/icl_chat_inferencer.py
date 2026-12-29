@@ -186,31 +186,33 @@ class ChatInferencer(BaseInferencer):
 
         # Use the same JSONL checkpoint for saving and resuming completed
         # samples.
-        index = 0
         tmp_jsonl_filename = Path('tmp_' + output_json_filename).with_suffix(
             '.jsonl').name
         tmp_jsonl_filepath = Path(output_json_filepath) / tmp_jsonl_filename
         tmp_result_dict = output_handler.restore_from_jsonl(
             output_json_filepath, tmp_jsonl_filename)
-        index = len(tmp_result_dict)
 
         # 4. Wrap prompts with Dataloader
-        dataloader = self.get_dataloader(chat_list[index:], batch_size=1)
+        dataloader = self._get_pending_dataloader(chat_list,
+                                                  tmp_result_dict,
+                                                  batch_size=1)
 
         # 5. Inference for prompts in each batch
         logger.info('Starting inference process...')
-        for datum in tqdm(dataloader, disable=not self.is_main_process):
-            chat = datum[0]
+        for indices in tqdm(dataloader, disable=not self.is_main_process):
+            index = indices[0]
+            chat = chat_list[index]
             if self.infer_mode == 'last':
                 self.infer_last(chat, index, output_handler)
             elif self.infer_mode == 'every':
                 self.infer_every(chat, index, output_handler)
             elif self.infer_mode == 'every_with_gt':
                 self.infer_every_with_gt(chat, index, output_handler)
-            index += 1
 
             # Save intermediate results
-            if (self.save_every is not None and index % self.save_every == 0
+            completed = len(output_handler.results_dict)
+            if (self.save_every is not None
+                    and completed % self.save_every == 0
                     and self.is_main_process):
                 output_handler.write_to_jsonl(output_json_filepath,
                                               tmp_jsonl_filename)
@@ -350,4 +352,3 @@ class ChatInferencer(BaseInferencer):
                 idx=index,
                 gold=chat[i]['content'],
             )
-            index += 1

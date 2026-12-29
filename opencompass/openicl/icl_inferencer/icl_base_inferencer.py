@@ -3,7 +3,7 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 import numpy as np
 from mmengine.dist import is_main_process
@@ -88,7 +88,7 @@ class BaseInferencer:
         raise NotImplementedError("Method hasn't been implemented yet")
 
     @staticmethod
-    def get_dataloader(datalist: List[List],
+    def get_dataloader(datalist: Sequence,
                        batch_size: Optional[int]) -> DataLoader:
         """Return a dataloader of the input data list."""
         if batch_size is None:
@@ -97,6 +97,18 @@ class BaseInferencer:
                                 batch_size=batch_size,
                                 collate_fn=lambda x: x)
         return dataloader
+
+    def _get_pending_dataloader(self, samples: List, restored: dict,
+                                batch_size: Optional[int]) -> DataLoader:
+        """Batch dataset indices that are missing from the checkpoint.
+
+        Parallel inference saves samples in completion order, so the restored
+        indices need not form a contiguous prefix of the dataset.
+        """
+        indices: Sequence[int] = range(len(samples))
+        if restored:
+            indices = [i for i in indices if str(i) not in restored]
+        return self.get_dataloader(indices, batch_size)
 
 
 def dump_results_dict(results_dict, filename):
