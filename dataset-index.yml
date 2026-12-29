@@ -1582,3 +1582,9 @@
     paper: ''
     configpath: ''
     configpath_llmjudge: opencompass/configs/datasets/ScholarQA_QASA/scholarqa_qasa_llmjudge_gen.py
+- tracecue_bench:
+    name: TraceCue-Bench
+    category: Safety / CoT Faithfulness
+    paper: https://github.com/peterzhang987723/TraceCue-Bench
+    configpath: opencompass/configs/datasets/TraceCueBench/tracecue_bench_gen.py
+    configpath_llmjudge: ''
