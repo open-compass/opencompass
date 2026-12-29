@@ -53,6 +53,7 @@ from .cmo_fib import *  # noqa: F401, F403
 from .cmphysbench import *  # noqa: F401, F403
 from .cmrc import *  # noqa: F401, F403
 from .codecompass import *  # noqa: F401, F403
+from .cofaithfulqa import *  # noqa: F401, F403
 from .commonsenseqa import *  # noqa: F401, F403
 from .commonsenseqa_cn import *  # noqa: F401, F403
 from .copa import *  # noqa: F401, F403
