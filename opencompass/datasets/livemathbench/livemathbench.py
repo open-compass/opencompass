@@ -77,6 +77,10 @@ class LiveMathBenchDataset(BaseDataset):
                     f'livemathbench_{version}_{split}_{language}',
                     'idx':
                     str(example_idx),
+                    # BaseDataset overwrites `subdivision` with the dataset
+                    # abbr, so keep the language in a dedicated column.
+                    'language':
+                    language,
                     'prompt':
                     prompt.format(question=example['question']),
                 })
@@ -232,6 +236,24 @@ class LiveMathBenchEvaluator(BaseEvaluator):
         ]
         return results
 
+    @staticmethod
+    def _get_languages(test_set) -> List[str]:
+        """Return the prompt language ('en' or 'cn') of each sample.
+
+        The loader stores it in the ``language`` column. ``subdivision``
+        cannot be used: BaseDataset replaces it with the dataset abbr, and
+        even the loader's own value
+        (``livemathbench_{version}_{split}_{language}``) keeps the language
+        in its last field, not its second.
+        """
+        if 'language' in test_set.column_names:
+            return list(test_set['language'])
+        languages = []
+        for key in test_set['subdivision']:
+            suffix = key.rsplit('_', 1)[-1]
+            languages.append(suffix if suffix in ('en', 'cn') else 'en')
+        return languages
+
     def judge(self, predictions, references, test_set):
         if len(predictions) != len(references):
             raise ValueError('preds and refrs have different length')
@@ -248,7 +270,7 @@ class LiveMathBenchEvaluator(BaseEvaluator):
 
         questions = test_set['question']
         question_types = test_set['question_type']
-        languages = [key.split('_')[1] for key in test_set['subdivision']]
+        languages = self._get_languages(test_set)
 
         predictions = self.extract(questions, predictions, question_types,
                                    languages)
