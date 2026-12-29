@@ -135,12 +135,17 @@ class Extractor:
         return opt
 
     def extract_answer(cls, pred: str, extract_last_num=False):
-        if pred.find('The final answer is ') >= 0:
-            x = pred[pred.find('The final answer is ') +
-                     len('The final answer is '):]
-            x = x[1:x.find('$.')]
-            # print(x)
-            return cls.clean(x)
+        _, marker, answer = pred.partition('The final answer is ')
+        if marker:
+            answer = answer.lstrip()
+            if answer.startswith('$'):
+                delimiter = '$$' if answer.startswith('$$') else '$'
+                end = answer.find(delimiter, len(delimiter))
+                while end != -1 and answer[end - 1] == '\\':
+                    end = answer.find(delimiter, end + 1)
+                if end != -1:
+                    return cls.clean(answer[len(delimiter):end])
+            return cls.clean(answer.partition('\n')[0].partition('. ')[0])
         if pred.find('\n\nQuestion:') >= 0:
             pred = pred.split('\n\nQuestion:')[0]
             if pred.find('The answer is') >= 0:

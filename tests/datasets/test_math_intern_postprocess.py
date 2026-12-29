@@ -2,7 +2,7 @@
 
 The ``Extractor.extract_answer`` branch that handles predictions split on
 ``\\n\\nQuestion:`` used ``if pred.find('The answer is'):`` as a truthiness
-test.  ``str.find`` returns ``0`` for a match at position 0 (falsy) and ``-1``
+test.  ``str.find`` returns ``0`` for a match at position 0 (false) and ``-1``
 when the marker is absent (truthy), so the condition was inverted: a prediction
 whose remaining text *starts* with ``The answer is`` was skipped and scored as
 empty, while a prediction *without* the marker ran the slice anyway and
@@ -57,7 +57,7 @@ POSTPROCESS = _load_postprocessor()
 def test_answer_marker_at_position_zero_is_extracted():
     # After the ``\n\nQuestion:`` split the remaining text begins exactly with
     # ``The answer is`` so ``str.find`` returns 0.  The buggy ``if find(...):``
-    # treated that 0 as falsy and dropped the correct answer, returning None.
+    # treated that 0 as false and dropped the correct answer, returning None.
     text = 'The answer is 42\n\nQuestion: what is next?'
     assert POSTPROCESS(text) == '42'
 
@@ -75,7 +75,36 @@ def test_marker_absent_after_question_split_returns_sentinel():
 
 
 def test_common_final_answer_path_unchanged():
-    # Counter-example / neighbour: the already-working ``The final answer is``
-    # branch is untouched by the fix and must keep extracting the same value.
     text = 'Some reasoning. The final answer is $7$. done'
     assert POSTPROCESS(text) == '7'
+
+
+def test_plain_final_answer_keeps_the_sign():
+    assert POSTPROCESS('The final answer is -42.') == '-42'
+
+
+def test_plain_final_answer_without_punctuation_keeps_all_digits():
+    assert POSTPROCESS('The final answer is 42') == '42'
+
+
+def test_plain_final_answer_preserves_decimal_point():
+    text = 'The final answer is 3.14. I hope it is correct.'
+    assert POSTPROCESS(text) == '3.14'
+
+
+def test_final_answer_stops_before_the_next_question():
+    text = 'The final answer is 7.\n\nQuestion: what is next?'
+    assert POSTPROCESS(text) == '7'
+
+
+def test_math_final_answer_does_not_require_a_period():
+    text = r'The final answer is $-\frac{2}{3}$ followed by a check.'
+    assert POSTPROCESS(text) == r'-\frac{2}{3}'
+
+
+def test_display_math_final_answer_uses_both_dollar_signs():
+    assert POSTPROCESS('The final answer is $$-42$$.') == '-42'
+
+
+def test_escaped_dollar_is_part_of_the_answer():
+    assert POSTPROCESS(r'The final answer is $\$42$.') == r'\$42'
