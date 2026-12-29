@@ -55,6 +55,16 @@ class TestMiniMaxChatCompletionV2(unittest.TestCase):
         # it also avoids unsupported service_tier and reasoning_split=False.
 
     @patch.dict(os.environ, {'MINIMAX_API_KEY': 'test-key'})
+    def test_configured_reasoning_effort_reaches_transport(self):
+        for effort in ('low', 'medium', 'high', 'xhigh', 'max'):
+            with self.subTest(effort=effort):
+                config = dict(flash_models[0], reasoning_effort=effort)
+                model = build_model_from_cfg(config)
+                model.tokens = MagicMock()
+                _, payload = self._generate(model)
+                self.assertEqual(payload['reasoning_effort'], effort)
+
+    @patch.dict(os.environ, {'MINIMAX_API_KEY': 'test-key'})
     def test_current_configs_reach_transport(self):
         for configs, name, output_limit in [
             (flash_models, 'MiniMax-M3.1-Flash', 524288),
