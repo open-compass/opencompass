@@ -114,8 +114,8 @@ class AdvancedIFDataset(BaseDataset):
 def _extract_rubric_judgement(prediction: str) -> dict:
     """Extract full judgement from judge model output.
 
-    Searches for a JSON blob containing rubrics_check and
-    SATISFIED_ALL_REQUIREMENTS.
+    Use the last complete JSON verdict, keeping its rubric checks together
+    with SATISFIED_ALL_REQUIREMENTS.
 
     Returns:
         dict with keys:
@@ -129,27 +129,34 @@ def _extract_rubric_judgement(prediction: str) -> dict:
         'raw_json': None,
     }
 
-    # Try to find JSON blob in the output
-    json_match = re.search(r'\{[\s\S]*?"SATISFIED_ALL_REQUIREMENTS"[\s\S]*\}',
-                           prediction, re.DOTALL)
-    if not json_match:
-        json_match = re.search(r'\{[^{}]*"SATISFIED_ALL_REQUIREMENTS"[^{}]*\}',
-                               prediction, re.DOTALL)
-
-    if json_match:
+    # Judges may quote the input or correct a draft. Decode one object at
+    # a time so unrelated braces and JSON inside strings stay out of scope.
+    decoder = json.JSONDecoder()
+    pos = 0
+    while True:
+        start = prediction.find('{', pos)
+        if start == -1:
+            break
         try:
-            parsed = json.loads(json_match.group())
-            result['raw_json'] = parsed
-            result['rubrics_check'] = parsed.get('rubrics_check', {})
-
-            satisfied = parsed.get('SATISFIED_ALL_REQUIREMENTS', '')
-            if isinstance(satisfied, str):
-                satisfied_upper = satisfied.strip().upper()
-                if satisfied_upper in ('YES', 'NO'):
-                    result['satisfied'] = satisfied_upper
-                    return result
+            parsed, pos = decoder.raw_decode(prediction, start)
         except json.JSONDecodeError:
-            pass
+            pos = start + 1
+            continue
+        satisfied = parsed.get('SATISFIED_ALL_REQUIREMENTS', '')
+        if not isinstance(satisfied, str):
+            continue
+        verdict = satisfied.strip().upper()
+        if verdict in ('YES', 'NO'):
+            checks = parsed.get('rubrics_check')
+            result['raw_json'] = parsed
+            result['satisfied'] = verdict
+            if isinstance(checks, dict):
+                result['rubrics_check'] = checks
+            else:
+                result['rubrics_check'] = {}
+
+    if result['raw_json'] is not None:
+        return result
 
     # Fallback: look for YES/NO near SATISFIED_ALL_REQUIREMENTS
     satisfied_match = re.search(
