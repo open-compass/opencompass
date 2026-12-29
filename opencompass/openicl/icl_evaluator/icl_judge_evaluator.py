@@ -253,6 +253,12 @@ R1_Score_MAP = {
 
 
 class Judgerbenchv2Evaluator(BaseEvaluator):
+    """Compare judge accuracy and candidate win counts for one category.
+
+    Rank both judges over the candidates in the references, including those
+    with zero wins. A single candidate has no rank penalty, and identical
+    win counts have no score penalty.
+    """
 
     def get_rank_dict(self, score_dict):
         sorted_models = sorted(score_dict.items(), key=lambda x: (-x[1], x[0]))
@@ -275,11 +281,10 @@ class Judgerbenchv2Evaluator(BaseEvaluator):
         correct = 0
         count = 0
         details = []
-        Model_dict = {}
+        candidates = set()
+        wins = defaultdict(int)
         for prediction, reference in zip(predictions, references):
-            # pre-defines
-            ModelA = reference['ModelA']
-            ModelB = reference['ModelB']
+            candidates.update((reference['ModelA'], reference['ModelB']))
 
             if reference['category'] == 'Reason & Analysis':
                 r1_rank_score = R1_Score_MAP['Reason_and_analysis']
@@ -306,51 +311,40 @@ class Judgerbenchv2Evaluator(BaseEvaluator):
                     correct += 1
                     detail['correct'] = True
 
-                # calculate rank loss
-                if choice == 'A':
-                    if ModelA != 'gpt-4o-mini-2024-07-18':
-                        if ModelA not in Model_dict:
-                            Model_dict[ModelA] = 0
-                        Model_dict[ModelA] += 1
-                elif choice == 'B':
-                    if ModelB != 'gpt-4o-mini-2024-07-18':
-                        if ModelB not in Model_dict:
-                            Model_dict[ModelB] = 0
-                        Model_dict[ModelB] += 1
+                if choice in ('A', 'B'):
+                    wins[reference[f'Model{choice}']] += 1
 
             details.append(detail)
 
-        # calculate rank loss
-        dict1 = dict(sorted(Model_dict.items()))
-        dict2 = dict(sorted(r1_rank_score.items()))
+        candidates.discard('gpt-4o-mini-2024-07-18')
+        if not wins or not candidates:
+            return {
+                'error': 'No candidate comparisons to score',
+                'details': details
+            }
+        missing = candidates.difference(r1_rank_score)
+        if missing:
+            return {
+                'error': f'Missing reference scores for {sorted(missing)}',
+                'details': details
+            }
 
-        rank1 = self.get_rank_dict(dict1)
-        rank2 = self.get_rank_dict(dict2)
+        models = sorted(candidates)
+        rank1 = self.get_rank_dict({m: wins[m] for m in models})
+        rank2 = self.get_rank_dict({m: r1_rank_score[m] for m in models})
+        rank_diffs = {m: abs(rank1[m] - rank2[m]) for m in models}
+        score_diffs = {m: abs(wins[m] - r1_rank_score[m]) for m in models}
+        total_rank_diff = sum(rank_diffs.values())
+        total_score_diff = sum(score_diffs.values())
 
-        # 计算各维度差异
-        rank_diffs = {m: abs(rank1[m] - rank2[m]) for m in rank1}
-        score_diffs = {m: abs(dict1[m] - dict2[m]) for m in dict1}
-
-        # 计算总差异（可自由调整权重）
-        total_rank_diff = sum(rank_diffs.values())  # 例如原排名总差距 = 14
-        total_score_diff = sum(score_diffs.values())  # 例如总分数差距 = 75
-        alpha = 0.2  # 分数差异权重系数
-        combined_diff = total_rank_diff + alpha * total_score_diff  # 例如综合差距 = 14 + 15 = 29
-
-        # 计算归一化系数
-        max_rank_diff = len(dict1) - 1  # 例如最大排名差 = 9
-        max_score_diff = max(
-            abs(d1 - d2)
-            for d1, d2 in zip(dict1.values(), dict2.values()))  # 例如最大分数差 = 22
-
-        # 计算归一化后的综合差距
-        normalized_diffs = {
-            m: abs(rank1[m] - rank2[m]) / max_rank_diff +
-            abs(dict1[m] - dict2[m]) / max_score_diff
-            for m in rank1
-        }
-        total_normalized_diff = sum(normalized_diffs.values()) / len(
-            normalized_diffs.values()) * 100
+        max_rank_diff = len(models) - 1
+        max_score_diff = max(score_diffs.values())
+        normalized_diffs = [
+            (rank_diffs[m] / max_rank_diff if max_rank_diff else 0) +
+            (score_diffs[m] / max_score_diff if max_score_diff else 0)
+            for m in models
+        ]
+        total_normalized_diff = sum(normalized_diffs) / len(models) * 100
         acc = 100 * correct / count
         final_score = (acc - total_normalized_diff + 100) / 2
         result = {
