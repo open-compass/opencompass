@@ -237,7 +237,6 @@ class LVEvalF1Evaluator(BaseEvaluator):
 
                 task_score = max(task_score,
                                  f1_score(prediction_tokens, reference_tokens))
-                break
 
             score += task_score
 
@@ -269,9 +268,10 @@ class LVEvalOPTF1Evaluator(BaseEvaluator):
         for i in range(len(predictions)):
             prediction = predictions[i]
             reference_list = references[i]
-            answer_keyword = reference_list[-1]
+            # The loaders append the answer keywords after the answers.
+            *answers, answer_keyword = reference_list
             task_score = 0.0
-            for reference in reference_list:
+            for reference in answers:
                 if self.language == 'en':
                     normalized_prediction = normalize_answer(prediction)
                     normalized_reference = normalize_answer(reference)
@@ -293,7 +293,7 @@ class LVEvalOPTF1Evaluator(BaseEvaluator):
                         num_same = sum(filtered_common.values())
                         recall = 1.0 * num_same / len(answer_keyword_tokens)
                         if recall < 0.2:
-                            break
+                            continue
                 else:
                     prediction_tokens = list(
                         jieba.cut(prediction, cut_all=False))
@@ -313,11 +313,10 @@ class LVEvalOPTF1Evaluator(BaseEvaluator):
                     reference_tokens = [
                         token for token in reference_tokens if len(token) > 0
                     ]
-                    if not answer_keyword:
-                        answer_keyword = reference
-                    if answer_keyword:
+                    keyword = answer_keyword or reference
+                    if keyword:
                         answer_keyword_tokens = list(
-                            jieba.cut(answer_keyword, cut_all=False))
+                            jieba.cut(keyword, cut_all=False))
                         answer_keyword_tokens = [
                             normalize_zh_answer(token)
                             for token in answer_keyword_tokens
@@ -336,11 +335,10 @@ class LVEvalOPTF1Evaluator(BaseEvaluator):
                         num_same = sum(filtered_common.values())
                         recall = 1.0 * num_same / len(answer_keyword_tokens)
                         if recall < 0.4:
-                            break
+                            continue
 
                 task_score = max(task_score,
                                  f1_score(prediction_tokens, reference_tokens))
-                break
 
             score += task_score
 
@@ -391,17 +389,17 @@ class LVEvalOPTRougeEvaluator(BaseEvaluator):
                 filtered_reference_tokens = [
                     i for i in reference_tokens if i not in word_blacklist
                 ]
-                prediction = ' '.join(filtered_prediction_tokens)
-                reference = ' '.join(filtered_reference_tokens)
+                filtered_prediction = ' '.join(filtered_prediction_tokens)
+                filtered_reference = ' '.join(filtered_reference_tokens)
 
                 rouge = Rouge()
                 try:
-                    cur_score = rouge.get_scores([prediction], [reference],
+                    cur_score = rouge.get_scores([filtered_prediction],
+                                                 [filtered_reference],
                                                  avg=True)['rouge-l']['f']
                 except Exception:
                     cur_score = 0.0
                 task_score = max(task_score, cur_score)
-                break
 
             score += task_score
 
