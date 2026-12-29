@@ -29,6 +29,27 @@ class TestMGSMEvaluator(unittest.TestCase):
             [True, True, True, False, False])
         self.assertEqual(result['accuracy'], 60.0)
 
+    def test_local_digits_match_ascii_after_postprocessing(self):
+        cases = [
+            ('bn', 'উত্তর: ১৮', '18'),
+            ('te', 'సమాధానం: ౨,౧౨౫.౦౦', '2,125'),
+            ('th', 'คำตอบ: ๑๘๐', '180'),
+        ]
+        for lang, text, reference in cases:
+            with self.subTest(lang=lang):
+                prediction = mgsm_postprocess(text, lang)
+                result = MGSM_Evaluator().score([prediction], [reference])
+                self.assertEqual(result['accuracy'], 100.0)
+                self.assertEqual(result['details']['0']['predictions'],
+                                 prediction)
+
+    def test_local_digits_still_require_exact_values(self):
+        result = MGSM_Evaluator().score(['18', '১৮০', '১.৮', '¹⁸'],
+                                        ['১৮', '18', '18', '18'])
+        details = result['details']
+        self.assertEqual([details[str(i)]['correct'] for i in range(4)],
+                         [True, False, False, False])
+
     def test_postprocessed_answer_matches_comma_reference(self):
         prediction = mgsm_postprocess('So she pays $2,125.\nAnswer: 2,125',
                                       'en')
