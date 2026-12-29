@@ -137,27 +137,28 @@ class RulerVtDataset(BaseDataset):
                 print(
                     f'Max length {max_seq_length} | Current length {total_tokens + tokens_to_generate + example_tokens} | Noises: {num_noises}'
                 )
-                if total_tokens + tokens_to_generate + example_tokens > max_seq_length:
-                    num_noises -= incremental
+                probe_length = total_tokens + tokens_to_generate + example_tokens
+                if probe_length >= max_seq_length:
+                    if probe_length > max_seq_length and num_noises > incremental:
+                        num_noises -= incremental
                     break
                 num_noises += incremental
             print('Num noises:', num_noises)
 
             # Generate samples
             for index in range(num_samples):
-                used_noises = num_noises
-                while True:
-                    try:
-                        input_text, answer = _generate_input_output(
-                            num_noises, num_chains, num_hops)
-                        length = (len(tokenizer.encode(input_text)) +
-                                  tokens_to_generate + example_tokens)
-                        assert (length <= max_seq_length
-                                ), f'{length} exceeds max_seq_length.'
+                # A new chain can tokenize longer than the sizing probe.
+                for used_noises in range(num_noises, 0, -incremental):
+                    input_text, answer = _generate_input_output(
+                        used_noises, num_chains, num_hops)
+                    length = (len(tokenizer.encode(input_text)) +
+                              tokens_to_generate + example_tokens)
+                    if length <= max_seq_length:
                         break
-                    except:
-                        if used_noises > incremental:
-                            used_noises -= incremental
+                else:
+                    raise ValueError(
+                        f'RULER VT sample {index} exceeds max_seq_length='
+                        f'{max_seq_length} even with {incremental} noises.')
 
                 if remove_newline_tab:
                     input_text = ' '.join(
