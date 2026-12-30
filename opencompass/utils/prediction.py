@@ -1361,13 +1361,17 @@ def build_record_from_generation_result(
             extra=extra,
         )
 
+    if result.legacy_value is not None:
+        prediction = result.legacy_value
+    else:
+        prediction = {
+            'content': result.content or '',
+            'reasoning': result.reasoning or ''
+        }
     return build_sample_record(
         idx,
         origin_prompt=origin_prompt,
-        prediction={
-            'content': result.content or '',
-            'reasoning': result.reasoning or ''
-        },
+        prediction=prediction,
         gold=gold,
         sample_uid=sample_uid,
         prompt_hash=prompt_hash,

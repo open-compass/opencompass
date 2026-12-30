@@ -176,6 +176,7 @@ work_dir = 'outputs/my_eval'
 outputs/my_eval/<时间戳>/
 ├── configs/       # 实际生效的配置快照
 ├── logs/          # 非 debug 模式下的任务日志
+├── manifest.jsonl # 运行产物事件记录（只追加）
 ├── predictions/   # 逐样本模型输出
 ├── results/       # 数据集评测结果与明细
 └── summary/       # 汇总表格和 CSV 等文件

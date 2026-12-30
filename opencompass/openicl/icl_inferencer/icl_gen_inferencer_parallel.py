@@ -13,12 +13,6 @@ from typing import List, Optional
 from opencompass.models.base import BaseModel
 from opencompass.registry import ICL_INFERENCERS
 from opencompass.utils import batched
-from opencompass.utils.prediction import (GenerationError, GenerationResult,
-                                          build_error_dict,
-                                          build_record_from_generation_result,
-                                          compute_prompt_hash,
-                                          compute_sample_uid, compute_stats,
-                                          raw_record_from_result)
 from opencompass.utils.raw_store import append_raw_record, raw_path_for
 
 from ..icl_prompt_template import PromptTemplate
@@ -26,6 +20,11 @@ from ..icl_retriever import BaseRetriever
 from ..utils.logging import get_logger
 from .icl_base_inferencer import GenInferencerOutputHandler
 from .icl_gen_inferencer import GenInferencer
+
+from opencompass.utils.prediction import (  # isort: skip
+    GenerationError, GenerationResult, build_error_dict,
+    build_record_from_generation_result, compute_prompt_hash,
+    compute_sample_uid, compute_stats, is_error_record, raw_record_from_result)
 
 logger = get_logger(__name__)
 
@@ -130,6 +129,8 @@ class ParallelGenInferencer(GenInferencer):
         tmp_jsonl_filepath = Path(output_json_filepath) / tmp_jsonl_filename
         tmp_result_dict = output_handler.restore_from_jsonl(
             output_json_filepath, tmp_jsonl_filename)
+        restored_errors = sum(1 for record in tmp_result_dict.values()
+                              if is_error_record(record))
         todo = [i for i in todo if str(i) not in tmp_result_dict.keys()]
         if self.progress_tracker is not None:
             self.progress_tracker.set_completed(total_samples - len(todo))
@@ -153,7 +154,7 @@ class ParallelGenInferencer(GenInferencer):
                                        {}).get('num_return_sequences', 1)
 
         raw_path = None
-        if self.raw_store != 'off':
+        if self.raw_store != 'off' and self.is_main_process:
             raw_path = raw_path_for(
                 osp.join(output_json_filepath, output_json_filename))
 
@@ -183,13 +184,8 @@ class ParallelGenInferencer(GenInferencer):
                 if self.multiround:
                     prediction = self._fill_single_chat_turns(
                         entry, extra_gen_kwargs)
-                    result = GenerationResult(
-                        content='',
-                        legacy_value=prediction,
-                    )
-                    if isinstance(prediction, list):
-                        result.content = ''
-                        result.legacy_value = prediction
+                    result = GenerationResult(content='',
+                                              legacy_value=prediction)
                 elif num_return_sequences == 1 and isinstance(
                         self.model, BaseModel) and hasattr(
                             self.model, 'generate_results_from_template'):
@@ -234,7 +230,7 @@ class ParallelGenInferencer(GenInferencer):
             result = payload['result']
             idx = payload['idx']
             raw_ref = None
-            if raw_path is not None:
+            if raw_path is not None and self.is_main_process:
                 try:
                     raw_record = raw_record_from_result(
                         result, idx, sample_uid=payload.get('sample_uid'))
@@ -263,7 +259,7 @@ class ParallelGenInferencer(GenInferencer):
         start_time_stamp = time.time()
         num_sample = 0
         max_workers = self._resolve_max_workers()
-        total_errors = 0
+        total_errors = restored_errors
         error_rate_exceeded = False
         completed = total_samples - len(todo)
 
@@ -272,35 +268,48 @@ class ParallelGenInferencer(GenInferencer):
                 return False
             return (total_errors / total_samples) > self.max_error_rate
 
+        error_rate_exceeded = _max_error_rate_exceeded()
+
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = [
-                executor.submit(_infer_one, entry, gold, idx)
-                for idx, entry, gold in zip(todo, entries, golds)
-            ]
+            futures = []
+            future_meta = {}
+            if not error_rate_exceeded:
+                for idx, entry, gold in zip(todo, entries, golds):
+                    future = executor.submit(_infer_one, entry, gold, idx)
+                    futures.append(future)
+                    future_meta[future] = {
+                        'idx': idx,
+                        'entry': entry,
+                        'gold': gold,
+                        't0': time.perf_counter(),
+                    }
 
             for future in as_completed(futures):
+                meta = future_meta.pop(future)
                 try:
                     payload = future.result()
                 except Exception as e:
-                    # Should not happen (handled inside _infer_one), but
-                    # keep the dataset alive in record mode.
+                    # _infer_one normally catches all inference errors and
+                    # returns an error result. Keep the same record shape if
+                    # an unexpected exception escapes the worker.
                     logger.error('\n'.join(
                         traceback.format_exc().splitlines()[:20]))
-                    payload = None
-                    err = build_error_dict(e, error_type='unknown')
-                    result = GenerationResult(error=err)
-                    # best-effort record without idx: skip if unknown
-                    total_errors += 1
-                    if _max_error_rate_exceeded():
-                        logger.error(
-                            f'Error rate {total_errors}/{total_samples} '
-                            f'exceeds max_error_rate={self.max_error_rate}, '
-                            'aborting dataset inference.')
-                        error_rate_exceeded = True
-                        for f in futures:
-                            f.cancel()
-                        break
-                    continue
+                    payload = {
+                        'idx':
+                        meta['idx'],
+                        'result':
+                        GenerationResult(
+                            error=build_error_dict(e, error_type='unknown')),
+                        'origin_prompt':
+                        meta['entry'],
+                        'prompt_template':
+                        meta['entry'],
+                        'gold':
+                        meta['gold'],
+                        'wall_ms': (time.perf_counter() - meta['t0']) * 1000,
+                        'sample_uid':
+                        _sample_meta(meta['idx']),
+                    }
 
                 result = payload['result']
                 if result.error is not None:

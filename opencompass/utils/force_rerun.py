@@ -174,10 +174,12 @@ def _prepare_error_rerun(work_dir: str,
                          timestamp: str,
                          logger=None):
     """Keep successful records in tmp jsonl; back up final files."""
-    from .prediction import is_error_record, load_prediction_records
+    from .prediction import (is_error_record, is_v2_data,
+                             load_prediction_records)
 
     removed = []
     backup_paths = []
+    affected = []
     for model_cfg in model_cfgs:
         model_abbr = model_abbr_from_cfg(model_cfg)
         pred_dir = osp.join(work_dir, 'predictions', model_abbr)
@@ -196,6 +198,7 @@ def _prepare_error_rerun(work_dir: str,
             if not candidates:
                 # No final prediction (interrupted task): filter existing tmp
                 # files directly so error samples are retried.
+                dataset_affected = False
                 for path in _matching_files(pred_dir, dataset_abbr, 'infer'):
                     name = osp.basename(path)
                     if not (name.startswith('tmp_')
@@ -206,9 +209,26 @@ def _prepare_error_rerun(work_dir: str,
                     if backup_tmp is not None:
                         removed.append(path)
                         backup_paths.append(backup_tmp)
+                        dataset_affected = True
+                if dataset_affected:
+                    affected.append((model_cfg, dataset_cfg))
                 continue
+            dataset_affected = False
             for final_path in candidates:
                 stem = osp.splitext(osp.basename(final_path))[0]
+                try:
+                    with open(final_path, encoding='utf-8') as f:
+                        raw_data = json.load(f)
+                except Exception as e:
+                    if logger is not None:
+                        logger.warning(f'Failed to read {final_path}: {e}')
+                    continue
+                if not is_v2_data(raw_data):
+                    if logger is not None:
+                        logger.info(
+                            f'Skipping -f error for v1 prediction file: '
+                            f'{final_path}')
+                    continue
                 try:
                     records = load_prediction_records(final_path,
                                                       merge_shards=False)
@@ -238,7 +258,10 @@ def _prepare_error_rerun(work_dir: str,
                 backup_path = _backup_in_place(final_path, timestamp)
                 removed.append(final_path)
                 backup_paths.append(backup_path)
-    return removed, backup_paths
+                dataset_affected = True
+            if dataset_affected:
+                affected.append((model_cfg, dataset_cfg))
+    return removed, backup_paths, affected
 
 
 def apply_force(work_dir: str,
@@ -254,18 +277,18 @@ def apply_force(work_dir: str,
     backup_paths: List[str] = []
 
     if force == 'error':
-        removed, backup_paths = _prepare_error_rerun(work_dir, model_cfgs,
-                                                     dataset_cfgs, timestamp,
-                                                     logger)
+        removed, backup_paths, affected = _prepare_error_rerun(
+            work_dir, model_cfgs, dataset_cfgs, timestamp, logger)
         # also clean eval results for the affected datasets
-        eval_paths = collect_force_paths(work_dir, model_cfgs, dataset_cfgs,
-                                         'eval')
-        for path in eval_paths:
-            if not osp.exists(path):
-                continue
-            backup_path = _backup_in_place(path, timestamp)
-            removed.append(path)
-            backup_paths.append(backup_path)
+        for model_cfg, dataset_cfg in affected:
+            eval_paths = collect_force_paths(work_dir, [model_cfg],
+                                             [dataset_cfg], 'eval')
+            for path in eval_paths:
+                if not osp.exists(path):
+                    continue
+                backup_path = _backup_in_place(path, timestamp)
+                removed.append(path)
+                backup_paths.append(backup_path)
     else:
         paths = collect_force_paths(work_dir, model_cfgs, dataset_cfgs, force)
         for path in paths:

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from opencompass.models.base import BaseModel
+from opencompass.openicl.icl_inferencer.icl_gen_inferencer import GenInferencer
 from opencompass.openicl.icl_inferencer.icl_gen_inferencer_parallel import \
     ParallelGenInferencer
 from opencompass.utils.prediction import (GenerationResult, build_error_dict,
@@ -244,6 +245,15 @@ class TestParallelInferencerV2(unittest.TestCase):
             data = json.load(f)
         self.assertEqual(len(data['predictions']), 3)
 
+    def test_raw_store_skipped_on_non_main_process(self):
+        inferencer = self._build(raw_store='on')
+        inferencer.is_main_process = False
+        inferencer.inference(_Retriever(self.rows))
+        self.assertFalse(
+            any(
+                name.startswith('ds.raw.jsonl')
+                for name in os.listdir(self.dir)))
+
     def test_max_error_rate_aborts_and_leaves_tmp(self):
         rows = [{'question': f'q{i}', 'answer': f'a{i}'} for i in range(10)]
         # q0 succeeds, then q1/q2/q4 fail -> abort once error rate > 0.2
@@ -270,11 +280,21 @@ class TestParallelInferencerV2(unittest.TestCase):
         self.assertEqual(
             sum(1 for r in tmp_records if r.get('status') == 'success'), 2)
 
-        # A plain resume reuses the whole tmp as-is (including errors) and
-        # only runs the remaining samples.
+        # A plain resume counts restored tmp errors. The existing tmp already
+        # has 3/10 errors > 0.2, so it aborts immediately without a final.
+        aborted_resume = self._build(model=_FakeModel(),
+                                     max_error_rate=0.2,
+                                     max_infer_workers=1)
+        with self.assertRaises(RuntimeError):
+            aborted_resume.inference(_Retriever(rows))
+        self.assertFalse(os.path.exists(final_path))
+        self.assertEqual(aborted_resume.last_stats['error'], 3)
+
+        # A threshold that allows the restored error rate lets resume fill the
+        # remaining samples.
         fixed_model = _FakeModel()
         fixed = self._build(model=fixed_model,
-                            max_error_rate=0.2,
+                            max_error_rate=0.5,
                             max_infer_workers=1)
         fixed.inference(_Retriever(rows))
         with open(final_path, encoding='utf-8') as f:
@@ -311,6 +331,141 @@ class TestParallelInferencerV2(unittest.TestCase):
             data = json.load(f)
         self.assertTrue(data['predictions']['1']['sample_uid'].endswith('#1'))
         self.assertEqual(data['meta']['stats']['duplicate_uid_count'], 1)
+
+
+class TestGenInferencerV2(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+        self.rows = [
+            {
+                'question': 'q0',
+                'answer': 'a0'
+            },
+            {
+                'question': 'q1',
+                'answer': 'a1'
+            },
+            {
+                'question': 'q2',
+                'answer': 'a2'
+            },
+        ]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _build(self, model=None, **kwargs):
+        model = model or _FakeModel()
+        kwargs.setdefault('raw_store', 'off')
+        inferencer = GenInferencer(model=model,
+                                   max_out_len=64,
+                                   output_json_filepath=self.dir,
+                                   output_json_filename='ds.json',
+                                   **kwargs)
+        inferencer.meta_context = build_meta_context(
+            model_cfg={
+                'abbr': 'm',
+                'type': 'fake',
+                'think_tag': '</think>'
+            },
+            dataset_cfg={'abbr': 'ds'},
+            task_type='OpenICLInferTask',
+            inferencer_name='GenInferencer',
+            num_samples=len(self.rows),
+        )
+        return inferencer
+
+    def test_max_error_rate_aborts_and_leaves_tmp(self):
+        rows = [{'question': f'q{i}', 'answer': f'a{i}'} for i in range(10)]
+        model = _FakeModel(fail_questions={'q1', 'q2', 'q4', 'q5'})
+        inferencer = self._build(model=model, max_error_rate=0.2, batch_size=1)
+        with self.assertRaises(RuntimeError):
+            inferencer.inference(_Retriever(rows))
+        self.assertIsInstance(inferencer.last_stats, dict)
+        self.assertEqual(inferencer.last_stats['error'], 3)
+        self.assertEqual(inferencer.last_expected_total, 10)
+        final_path = os.path.join(self.dir, 'ds.json')
+        tmp_path = os.path.join(self.dir, 'tmp_ds.jsonl')
+        self.assertFalse(os.path.exists(final_path))
+        self.assertTrue(os.path.exists(tmp_path))
+        with open(tmp_path, encoding='utf-8') as f:
+            tmp_records = [json.loads(line) for line in f if line.strip()]
+        self.assertEqual(len(tmp_records), 5)
+        self.assertEqual(
+            sum(1 for r in tmp_records if r.get('status') == 'error'), 3)
+        self.assertEqual(
+            sum(1 for r in tmp_records if r.get('status') == 'success'), 2)
+
+        aborted_resume = self._build(model=_FakeModel(),
+                                     max_error_rate=0.2,
+                                     batch_size=1)
+        with self.assertRaises(RuntimeError):
+            aborted_resume.inference(_Retriever(rows))
+        self.assertFalse(os.path.exists(final_path))
+        self.assertEqual(aborted_resume.last_stats['error'], 3)
+
+        fixed = self._build(model=_FakeModel(),
+                            max_error_rate=0.5,
+                            batch_size=1)
+        fixed.inference(_Retriever(rows))
+        with open(final_path, encoding='utf-8') as f:
+            data = json.load(f)
+        self.assertEqual(len(data['predictions']), 10)
+        self.assertEqual(data['meta']['stats']['success'], 7)
+        self.assertEqual(data['meta']['stats']['error'], 3)
+
+    def test_default_max_error_rate_does_not_abort(self):
+        rows = [{'question': f'q{i}', 'answer': f'a{i}'} for i in range(3)]
+        model = _FakeModel(fail_questions={r['question'] for r in rows})
+        inferencer = self._build(model=model, batch_size=1)
+        inferencer.inference(_Retriever(rows))
+        path = os.path.join(self.dir, 'ds.json')
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        self.assertEqual(data['meta']['stats']['error'], 3)
+
+    def test_raw_store_skipped_on_non_main_process(self):
+        inferencer = self._build(raw_store='on')
+        inferencer.is_main_process = False
+        inferencer.inference(_Retriever(self.rows))
+        self.assertFalse(
+            any(
+                name.startswith('ds.raw.jsonl')
+                for name in os.listdir(self.dir)))
+
+    def test_resume_with_gapped_tmp(self):
+        rows = [{'question': f'q{i}', 'answer': f'a{i}'} for i in range(4)]
+        tmp_path = os.path.join(self.dir, 'tmp_ds.jsonl')
+        with open(tmp_path, 'w', encoding='utf-8') as f:
+            for idx in (0, 2):
+                f.write(
+                    json.dumps({
+                        'idx': idx,
+                        'status': 'success',
+                        'error': None,
+                        'prediction': {
+                            'content': f'old{idx}',
+                            'reasoning': ''
+                        },
+                    }) + '\n')
+        inferencer = self._build(batch_size=2)
+        inferencer.inference(_Retriever(rows))
+        self.assertEqual(inferencer.last_stats['total'], 4)
+        path = os.path.join(self.dir, 'ds.json')
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        self.assertEqual(list(data['predictions'].keys()),
+                         ['0', '1', '2', '3'])
+        self.assertEqual(data['predictions']['0']['prediction']['content'],
+                         'old0')
+        self.assertEqual(data['predictions']['1']['prediction']['content'],
+                         'answer')
+        self.assertEqual(data['predictions']['2']['prediction']['content'],
+                         'old2')
+        self.assertEqual(data['predictions']['3']['prediction']['content'],
+                         'answer')
 
 
 if __name__ == '__main__':

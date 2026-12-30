@@ -72,8 +72,8 @@ class MyEvaluator(BaseEvaluator):
 | `origin_prompt`    | 推理阶段写入预测文件的原始 prompt 或 message；预测文件没有该字段时，评测任务会补成与预测数量等长的 `None` 列表。                        |
 | `gold`             | 预测文件中的标准答案字段，通常由部分 inferencer 写入；它不等同于固定提供的 `references`，只有预测文件包含该字段时才能声明。             |
 | `steps`            | 预测文件或自定义推理流程写入的中间步骤信息，常用于同时评估最终答案和推理步骤。                                                          |
-| `res_length`       | 生成结果的长度统计，通常在开启结果长度 dump 时由生成式 inferencer 写入。                                                                |
-| `all_input_length` | 输入 prompt 或 message 的总长度统计，通常与 `res_length` 一起用于分析输入输出长度。                                                     |
+| `res_length`       | 生成结果的长度统计。生成式 inferencer 默认把长度信息写入预测记录的 `details.usage`，读取预测文件时会把 `res_length` 回填出来。          |
+| `all_input_length` | 输入 prompt 或 message 的总长度统计，回填来源与 `res_length` 相同，通常一起用于分析输入输出长度。                                       |
 | `ppl`              | PPL/困惑度相关推理结果，通常由 PPL 类 inferencer 或自定义预测文件提供。                                                                 |
 | `token_len`        | 与 `ppl` 配套的 token 数量，用于按 token 数归一化 PPL 等指标。                                                                          |
 | `loss`             | 损失值列表，常用于 BPC 等基于 loss 的指标。                                                                                             |

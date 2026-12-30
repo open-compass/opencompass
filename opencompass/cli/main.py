@@ -274,6 +274,8 @@ def main():
         raise ValueError('The `--num-gpus` argument is deprecated, please use '
                          '`--hf-num-gpus` to describe number of gpus used for '
                          'the HuggingFace model instead.')
+    if args.dry_run and args.force:
+        raise ValueError('`--dry-run` cannot be used with `-f/--force`.')
 
     if args.dry_run:
         args.debug = True

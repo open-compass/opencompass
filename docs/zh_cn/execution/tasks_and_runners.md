@@ -240,3 +240,22 @@ opencompass my_eval.py -w outputs/my_eval \
 ```
 
 使用 `eval` 或 `viz` 模式时，需要通过 `--reuse` 指定已有实验。
+
+### 强制重跑已有产物
+
+配合 `--reuse` 使用 `-f/--force` 可以指定重跑范围，旧文件会重命名为 `*.bak.<时间戳>` 保留：
+
+```bash
+# 重跑推理并级联重跑评测
+opencompass my_eval.py -w outputs/my_eval -r 20260903_120000 -f infer
+
+# 只重跑评测
+opencompass my_eval.py -w outputs/my_eval -r 20260903_120000 -f eval
+
+# 只重跑推理失败的样本（保留已成功的 tmp 记录，并重跑对应评测）
+opencompass my_eval.py -w outputs/my_eval -r 20260903_120000 -f error
+```
+
+`-f` 仅在指定 `--reuse` 时生效，不能与 `-m viz` 或 `--dry-run` 同时使用。`-f error` 只对 schema v2 预测文件生效，遇到 v1 预测文件会跳过；它只重跑受影响的模型—数据集组合的评测。写入预测文件时，`tmp_*.jsonl` 中保存的是 schema v2 记录；如果检测到旧版格式的 tmp 文件，会将其重命名为 `.bak` 并放弃续跑。
+
+普通推理任务（`OpenICLInferTask`）与并发推理任务在结束时会输出每个数据集的统计摘要（`expected_total`、`processed`、`success`、`error`、`error_rate`，多个数据集时另有 `[TOTAL]` 汇总行），推理异常时以非零退出码结束。

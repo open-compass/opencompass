@@ -140,6 +140,36 @@ class TestForceRerun(unittest.TestCase):
             old = [json.loads(line) for line in f if line.strip()]
         self.assertEqual(len(old), 3)
 
+    def test_apply_force_error_skips_v1_prediction(self):
+        pred_dir = os.path.join(self.dir, 'predictions', 'm')
+        os.makedirs(pred_dir, exist_ok=True)
+        pred_path = os.path.join(pred_dir, 'gsm8k.json')
+        with open(pred_path, 'w', encoding='utf-8') as f:
+            json.dump(
+                {'0': {
+                    'origin_prompt': 'p',
+                    'prediction': 'x',
+                    'gold': 'g'
+                }}, f)
+        res = self._touch('results', 'm', 'gsm8k.json')
+
+        removed = apply_force(self.dir, [self.model_cfg], [self.ds_cfg],
+                              'error')
+
+        self.assertEqual(removed, [])
+        self.assertTrue(os.path.exists(pred_path))
+        self.assertTrue(os.path.exists(res))
+        self.assertFalse(
+            any(
+                name.startswith('gsm8k.json.bak.')
+                for name in os.listdir(pred_dir)))
+        self.assertFalse(
+            any(
+                name.startswith('gsm8k.json.bak.')
+                for name in os.listdir(os.path.dirname(res))))
+        self.assertFalse(
+            os.path.exists(os.path.join(pred_dir, 'tmp_gsm8k.jsonl')))
+
     def test_apply_force_error_keeps_success_in_tmp(self):
         pred_dir = os.path.join(self.dir, 'predictions', 'm')
         os.makedirs(pred_dir, exist_ok=True)

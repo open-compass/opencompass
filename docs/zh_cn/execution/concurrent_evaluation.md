@@ -11,7 +11,7 @@ OpenCompass 主进程
   ├─ 心跳线程：每 5 秒向 <work_dir>/infer_heartbeat 写入当前时间
   │
   ├─ 推理：OpenICLInferConcurrentTask（并发处理分配给该模型的数据集）
-  │     ├─ 将数据集配置中的 Gen/Chat/ChatML Inferencer 替换为 Parallel* 并发版本
+  │     ├─ 将数据集配置中的 Gen/Chat Inferencer 替换为 Parallel* 并发版本
   │     ├─ 使用全局信号量（max_workers）限制所有数据集共享的请求并发
   │     └─ 持续更新 infer_status/<模型 abbr>/<数据集 abbr>*.json
   │        （status: pending/running/done/fail，包含 total/completed 进度）
@@ -38,11 +38,15 @@ OpenCompass 主进程
 
 并发控制及相关参数如下：
 
-| 参数            | 默认值                  | 配置位置与说明                                    |
-| --------------- | ----------------------- | ------------------------------------------------- |
-| `max_workers`   | `min(32, CPU 核数 + 4)` | 模型配置字段，控制全部数据集共享的请求并发信号量  |
-| `poll_interval` | 1.0                     | Task 配置的顶层字段，指定数据集调度轮询间隔（秒） |
-| `log_interval`  | 30.0                    | Task 配置的顶层字段，指定进度日志输出间隔（秒）   |
+| 参数             | 默认值                  | 配置位置与说明                                                                                   |
+| ---------------- | ----------------------- | ------------------------------------------------------------------------------------------------ |
+| `max_workers`    | `min(32, CPU 核数 + 4)` | 模型配置字段，控制全部数据集共享的请求并发信号量                                                 |
+| `poll_interval`  | 1.0                     | Task 配置的顶层字段，指定数据集调度轮询间隔（秒）                                                |
+| `log_interval`   | 30.0                    | Task 配置的顶层字段，指定进度日志输出间隔（秒）                                                  |
+| `on_infer_error` | `record`                | Task 配置的顶层字段，`record` 记录错误样本后继续，`raise` 遇到首个请求错误即中断                 |
+| `max_error_rate` | `1.0`                   | Task 配置的顶层字段，错误样本占比超过该值时会中止该数据集的推理并保留已成功的 `tmp_*.jsonl` 记录 |
+
+任务结束时会为每个已执行的数据集输出一行统计摘要（`expected_total`、`processed`、`success`、`error`、`error_rate`，多个数据集时另有 `[TOTAL]` 汇总行），并在末尾打印 `max_error_rate` 与 `on_infer_error` 的生效配置。
 
 ### 与 Parallel Inferencer 的关系
 

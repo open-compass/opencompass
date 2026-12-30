@@ -66,8 +66,6 @@ class OpenICLEvalTask(BaseTask):
             for c in sum(self.dataset_cfgs, []))
         self.dump_details = (cfg.get('eval', {}).get('runner', {}).get(
             'task', {}).get('dump_details', False))
-        self.exclude_infer_errors = (cfg.get('eval', {}).get('runner', {}).get(
-            'task', {}).get('exclude_infer_errors', False))
 
     def get_command(self, cfg_path, template):
         sys.path.append(os.getcwd())
@@ -108,23 +106,6 @@ class OpenICLEvalTask(BaseTask):
         test_set = self._load_and_preprocess_test_data()
         # Load predictions
         pred_dicts, pred_strs = self._load_predictions()
-
-        if self.exclude_infer_errors and pred_dicts:
-            keep_indices = [
-                i for i, pred in enumerate(pred_dicts)
-                if not (isinstance(pred, dict) and is_error_record(pred))
-            ]
-            if len(keep_indices) != len(pred_dicts):
-                self.logger.info(
-                    f'Excluding {len(pred_dicts) - len(keep_indices)} '
-                    'infer-error samples from evaluation.')
-                pred_dicts = [pred_dicts[i] for i in keep_indices]
-                if pred_strs is not None:
-                    pred_strs = [pred_strs[i] for i in keep_indices]
-                try:
-                    test_set = test_set.select(keep_indices)
-                except Exception:
-                    pass
 
         # Process predictions
         pred_strs = self._process_predictions(pred_strs)

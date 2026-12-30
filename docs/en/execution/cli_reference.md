@@ -41,6 +41,7 @@ When `config` is supplied, OpenCompass reads that file first. Shorthand construc
 | `-a`, `--accelerator {vllm,lmdeploy}` | None              | Attempt to convert supported local Hugging Face model configurations to vLLM or LMDeploy for one-stop deployment and evaluation. Unsupported model types remain unchanged and produce a warning. |
 | `--config-verbose`                    | `False`           | Print the loaded and processed experiment configuration.                                                                                           |
 | `-l`, `--lark`                        | `False`           | Enable Lark bot task notifications. The configuration must also provide `lark_bot_url`.                                                            |
+| `-f`, `--force {infer,eval,error}`    | None              | Force a rerun: `infer` reruns inference and cascades to evaluation, `eval` reruns evaluation only, and `error` reruns only samples whose inference failed. Only takes effect together with `-r/--reuse`; old files are renamed to `*.bak.<timestamp>`. Cannot be used with `-m viz` or `--dry-run`, and some combinations with `-m infer`/`-m eval` are rejected. |
 
 ## Task Partitioning and Runner
 
@@ -56,9 +57,13 @@ When `config` is supplied, OpenCompass reads that file first. Shorthand construc
 | Argument                       | Default | Description                                                                                                                                                         |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--dump-eval-details [BOOL]`   | `True`  | Save per-sample evaluation details. Use `--dump-eval-details False` to disable them; omitting the value keeps it `True`.                                            |
+| `--dump-pred-details [BOOL]`   | `True`  | Record `details` (usage/cost/timing) in prediction files. Omitting the value keeps it `True`; use `--dump-pred-details False` to disable it. When not specified, reads `infer.runner.task.dump_pred_details`, default `True`. |
+| `--raw-store {on,off}`         | `on`    | Whether to write each sample's complete response object to the side store next to the prediction file (`*.raw.jsonl.zst`/`.gz`). When not specified, reads `infer.runner.task.raw_store`, default `on`. |
 | `--dump-only-message-path DIR` | None    | Export constructed messages without requesting the model. Currently supported only by `GenInferencer`.                                                              |
 | `--analysis-repeat`            | `False` | Analyze repeated predictions during summarization and write a repeated-output analysis file.                                                                        |
 | `--dataset-num-runs N`         | `1`     | In shorthand CLI configuration mode, set `n` and `k` to `N` in every loaded dataset configuration. This argument is not applied when an explicit configuration file is supplied. |
+
+Inference error handling can also be configured through fields of `infer.runner.task`: `on_infer_error` (default `record`, which records error samples and continues; `raise` aborts on the first request error) and `max_error_rate` (default `1.0`; when the error rate exceeds it, inference for that dataset is aborted, successful `tmp_*.jsonl` records are kept, and no final prediction file is written). This applies to both `GenInferencer` and `ParallelGenInferencer`; error records already present in `tmp_*.jsonl` count toward the error rate on resume.
 
 ## Quickly Constructing a Hugging Face Model
 

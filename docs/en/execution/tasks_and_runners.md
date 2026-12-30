@@ -240,3 +240,22 @@ opencompass my_eval.py -w outputs/my_eval \
 ```
 
 When using `eval` or `viz` mode, specify an existing experiment through `--reuse`.
+
+### Forcing a Rerun of Existing Artifacts
+
+Used with `--reuse`, `-f/--force` selects which artifacts to rerun; old files are renamed to `*.bak.<timestamp>`:
+
+```bash
+# Rerun inference and cascade to evaluation
+opencompass my_eval.py -w outputs/my_eval -r 20260903_120000 -f infer
+
+# Rerun evaluation only
+opencompass my_eval.py -w outputs/my_eval -r 20260903_120000 -f eval
+
+# Rerun only samples whose inference failed (keep successful tmp records and rerun the corresponding evaluation)
+opencompass my_eval.py -w outputs/my_eval -r 20260903_120000 -f error
+```
+
+`-f` takes effect only when `--reuse` is given and cannot be used with `-m viz` or `--dry-run`. `-f error` applies only to schema v2 prediction files (v1 files are skipped), and it reruns evaluation only for the affected model-dataset combinations. When writing predictions, `tmp_*.jsonl` stores schema v2 records; if an old-format tmp file is detected, it is renamed to `.bak` and resume is abandoned.
+
+The ordinary inference task (`OpenICLInferTask`) and the concurrent inference task log a stats summary per executed dataset at the end (`expected_total`, `processed`, `success`, `error`, `error_rate`, plus a `[TOTAL]` line for multiple datasets), and exit with a non-zero code on inference errors.
