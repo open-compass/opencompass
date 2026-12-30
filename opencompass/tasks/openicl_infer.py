@@ -37,7 +37,6 @@ class OpenICLInferTask(BaseTask):
         self.num_gpus = run_cfg.get('num_gpus', 0)
         self.num_procs = run_cfg.get('num_procs', 1)
         self.logger = get_logger()
-        self.dump_only_message_path = cfg.get('dump_only_message_path', None)
         self.dump_pred_details = cfg.get('dump_pred_details', True)
         self.raw_store = cfg.get('raw_store', 'on')
         self.on_infer_error = cfg.get('on_infer_error', 'record')
@@ -159,7 +158,6 @@ class OpenICLInferTask(BaseTask):
                                 self.min_out_len)
         self._set_default_value(inferencer_cfg, 'batch_size', self.batch_size)
         inferencer_cfg['max_seq_len'] = self.model_cfg.get('max_seq_len')
-        inferencer_cfg['dump_only_message_path'] = self.dump_only_message_path
         inferencer_cfg['dump_pred_details'] = self.dump_pred_details
         inferencer_cfg['raw_store'] = self.raw_store
         inferencer_cfg['on_infer_error'] = self.on_infer_error

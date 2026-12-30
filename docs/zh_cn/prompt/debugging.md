@@ -17,13 +17,12 @@ python tools/prompt_viewer.py my_eval.py -n -c 3
 
 ## 只导出消息
 
-若评测后端或模板不适合 Prompt Viewer，可以使用 `--dump-only-message-path` 导出构造后的输入。该参数目前仅支持使用 `GenInferencer` 的数据集配置，建议同时指定 `--mode infer`，避免继续进入评测阶段：
+若评测后端或模板不适合 Prompt Viewer，可以使用 `tools/dump_messages.py` 导出构造后的输入而不执行推理：
 
 ```bash
-opencompass my_eval.py \
-    --mode infer \
-    --dump-only-message-path /opencompass-messages \
-    --debug
+python tools/dump_messages.py \
+    --config-path my_eval.py \
+    --dump-path /opencompass-messages
 ```
 
 导出目录按照模型和数据集的 `abbr` 组织：
@@ -40,4 +39,4 @@ JSONL 文件每行对应一个样本：
 {"message": [{"role": "system", "content": "Answer concisely."}, {"role": "user", "content": "What is 1 + 1?"}], "gold": "2"}
 ```
 
-`message` 是数据集模板完成字段替换和 few-shot 拼接后，再经过模型 `meta_template` 处理的结果；`gold` 是未经评测后处理的原始参考答案。导出发生在 `model.generate()` 之前，因此不会应用其内部的 tokenizer chat template、分词或 API 请求转换，也不会执行模型生成。任务仍会初始化模型对象，且不会产生可用于评分或复用的正式 `predictions/` 文件。
+`message` 是数据集模板完成字段替换和 few-shot 拼接后，再经过模型 `meta_template` 处理的结果；`gold` 是未经评测后处理的原始参考答案。导出发生在 `model.generate()` 之前，因此不会应用其内部的 tokenizer chat template、分词或 API 请求转换，也不会执行模型生成。该脚本不会产生可用于评分或复用的正式 `predictions/` 文件。

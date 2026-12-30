@@ -73,7 +73,6 @@ class OpenICLInferConcurrentTask(BaseTask):
         self.num_gpus = run_cfg.get('num_gpus', 0)
         self.num_procs = run_cfg.get('num_procs', 1)
         self.logger = get_logger()
-        self.dump_only_message_path = cfg.get('dump_only_message_path', None)
         self.poll_interval = cfg.get('poll_interval', 1.0)
         self.log_interval = cfg.get('log_interval', 30.0)
         # v2 prediction options (may also be set by cli/main.py)
@@ -167,10 +166,7 @@ class OpenICLInferConcurrentTask(BaseTask):
         infer_cfg = dataset_cfg['infer_cfg']
         inferencer_cfg = infer_cfg['inferencer'].copy()
         inferencer_type = self._inferencer_name(inferencer_cfg.get('type'))
-        if self.dump_only_message_path:
-            # Skip inferencer type modification if dump only message.
-            pass
-        elif inferencer_type == 'GenInferencer':
+        if inferencer_type == 'GenInferencer':
             inferencer_cfg['type'] = ParallelGenInferencer
         elif inferencer_type == 'ChatInferencer':
             inferencer_cfg['type'] = ParallelChatInferencer
@@ -193,7 +189,6 @@ class OpenICLInferConcurrentTask(BaseTask):
         self._set_default_value(inferencer_cfg, 'min_out_len',
                                 model_cfg.get('min_out_len', None))
         inferencer_cfg['max_seq_len'] = model_cfg.get('max_seq_len')
-        inferencer_cfg['dump_only_message_path'] = self.dump_only_message_path
         inferencer_cfg['dump_pred_details'] = self.dump_pred_details
         inferencer_cfg['raw_store'] = self.raw_store
         inferencer_cfg['on_infer_error'] = self.on_infer_error

@@ -54,14 +54,13 @@ opencompass --help
 
 ## 推理、评测与分析输出
 
-| 参数                           | 默认值  | 说明                                                                                                                                                                |
-| ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--dump-eval-details [BOOL]`   | `True`  | 保存逐样本评测明细。使用 `--dump-eval-details False` 可以关闭；省略参数值时仍为 `True`。                                                                            |
-| `--dump-pred-details [BOOL]`   | `True`  | 在预测文件中记录 `details`（usage/cost/timing 等）。省略参数值时为 `True`；可用 `--dump-pred-details False` 关闭。未指定时读取 `infer.runner.task.dump_pred_details`，默认 `True`。 |
-| `--raw-store {on,off}`         | `on`    | 是否将每条样本的完整响应对象写入预测文件同名旁路存储（`*.raw.jsonl.zst`/`.gz`）。未指定时读取 `infer.runner.task.raw_store`，默认 `on`。                            |
-| `--dump-only-message-path DIR` | 无      | 仅导出构造后的消息而不执行模型请求，当前仅支持 `GenInferencer`。                                                                                                    |
-| `--analysis-repeat`            | `False` | 在汇总阶段分析重复预测，并写入重复输出分析文件。                                                                                                                    |
-| `--dataset-num-runs N`         | `1`     | 在 CLI 快捷配置模式下，将加载的数据集配置中的 `n` 和 `k` 统一设为 `N`；显式传入配置文件时不应用此参数。                                                             |
+| 参数                         | 默认值  | 说明                                                                                                                                                                  |
+| ---------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--dump-eval-details [BOOL]` | `True`  | 保存逐样本评测明细。使用 `--dump-eval-details False` 可以关闭；省略参数值时仍为 `True`。                                                                              |
+| `--dump-pred-details [BOOL]` | `True`  | 在预测文件中记录 `details`（usage/cost/timing 等）。省略参数值时为 `True`；可用 `--dump-pred-details False` 关闭。未指定时读取 `infer.runner.task.dump_pred_details`，默认 `True`。 |
+| `--raw-store {on,off}`       | `on`    | 是否将每条样本的完整响应对象写入预测文件同名旁路存储（`*.raw.jsonl.zst`/`.gz`）。未指定时读取 `infer.runner.task.raw_store`，默认 `on`。                              |
+| `--analysis-repeat`          | `False` | 在汇总阶段分析重复预测，并写入重复输出分析文件。                                                                                                                      |
+| `--dataset-num-runs N`       | `1`     | 在 CLI 快捷配置模式下，将加载的数据集配置中的 `n` 和 `k` 统一设为 `N`；显式传入配置文件时不应用此参数。                                                               |
 
 推理任务的错误处理还可通过 `infer.runner.task` 中的字段配置：`on_infer_error`（默认 `record`，记录错误样本后继续；设为 `raise` 时遇到首个请求错误即中断）、`max_error_rate`（默认 `1.0`，错误率超过该值时中止该数据集的推理并保留已成功的 `tmp_*.jsonl` 记录，不写出最终预测文件）。该控制对 `GenInferencer` 与 `ParallelGenInferencer` 均生效，续跑时 `tmp_*.jsonl` 中已有的错误记录也计入错误率。
 

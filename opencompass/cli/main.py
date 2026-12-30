@@ -179,13 +179,6 @@ def parse_args():
         default=1,
     )
 
-    parser.add_argument(
-        '--dump-only-message-path',
-        help='Where to dump message only',
-        type=str,
-        default=None,
-    )
-
     # set srun args
     slurm_parser = parser.add_argument_group('slurm_args')
     parse_slurm_args(slurm_parser)
@@ -398,9 +391,6 @@ def main():
             for task in tasks:
                 cfg.attack.dataset = task.datasets[0][0].abbr
                 task.attack = cfg.attack
-        if args.dump_only_message_path:
-            for task in tasks:
-                task.dump_only_message_path = args.dump_only_message_path
 
         infer_task_cfg = cfg.get('infer', {}).get('runner', {}).get(
             'task', {}) or {}

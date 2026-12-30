@@ -83,8 +83,6 @@ class GenInferencer(BaseInferencer):
         self.stopping_criteria = stopping_criteria
         self.multiround = multiround
         self.dump_timer = kwargs.get('dump_timer', False)
-        self.dump_only_message_path = kwargs.get('dump_only_message_path',
-                                                 None)
         # v2 prediction options
         self.dump_pred_details = kwargs.get('dump_pred_details', True)
         self.raw_store = kwargs.get('raw_store', 'on')
@@ -236,10 +234,8 @@ class GenInferencer(BaseInferencer):
         total_errors = restored_errors
         error_rate_exceeded = False
         todo_pos = 0
-        first_dump = True
         raw_path = None
-        if (self.raw_store != 'off' and not self.dump_only_message_path
-                and self.is_main_process):
+        if self.raw_store != 'off' and self.is_main_process:
             view_path = osp.join(output_json_filepath, output_json_filename)
             raw_path = raw_path_for(view_path)
 
@@ -273,30 +269,6 @@ class GenInferencer(BaseInferencer):
             generated = None
             with torch.no_grad():
                 parsed_entries = self.model.parse_template(entry, mode='gen')
-                if self.dump_only_message_path:
-                    save_path = os.path.basename(
-                        output_json_filepath.rstrip('/'))
-                    os.makedirs(os.path.join(self.dump_only_message_path,
-                                             save_path),
-                                exist_ok=True)
-                    save_name = re.sub(r'_(\d+)?(?=\.\w+$)',
-                                       '', output_json_filename).rsplit(
-                                           '.', 1)[0] + '.jsonl'
-                    with open(os.path.join(self.dump_only_message_path,
-                                           save_path, save_name),
-                              'w' if first_dump else 'a',
-                              encoding='utf-8') as f:
-                        for i in range(len(parsed_entries)):
-                            f.write(
-                                json.dumps(
-                                    {
-                                        'message': parsed_entries[i],
-                                        'gold': golds[i]
-                                    },
-                                    ensure_ascii=False) + '\n')
-                    first_dump = False
-                    logger.info('Save message successfully')
-                    continue
                 if self.multiround:
                     generated = self._generate_multiround(
                         entry, extra_gen_kwargs)
@@ -405,9 +377,6 @@ class GenInferencer(BaseInferencer):
                 f'total_errors={total_errors}, total_samples={total_samples}, '
                 f'error_rate={error_rate:.4f}, '
                 f'max_error_rate={self.max_error_rate}')
-
-        if self.dump_only_message_path:
-            return []
 
         self._record_last_stats(output_handler, total_samples)
 
@@ -590,45 +559,14 @@ class GenInferencer(BaseInferencer):
             max_seq_len: Optional[int] = None,
             ice_template: Optional[PromptTemplate] = None,
             prompt_template: Optional[PromptTemplate] = None):
-        prompt_list = []
-        for idx, ice_idx in enumerate(ice_idx_list):
-            ice = retriever.generate_ice(ice_idx, ice_template=ice_template)
-            prompt = retriever.generate_prompt_for_generate_task(
-                idx,
-                ice,
-                gen_field_replace_token=gen_field_replace_token,
-                ice_template=ice_template,
-                prompt_template=prompt_template)
-            if max_seq_len is not None:
-                prompt_token_num = self.model.get_token_len_from_template(
-                    prompt, mode='gen')
-
-                if isinstance(prompt_token_num, list):
-                    total_prompt_token_num = sum(prompt_token_num)
-                else:
-                    total_prompt_token_num = prompt_token_num
-
-                while len(
-                        ice_idx) > 0 and total_prompt_token_num > max_seq_len:
-                    ice_idx = ice_idx[:-1]
-                    ice = retriever.generate_ice(ice_idx,
-                                                 ice_template=ice_template)
-                    prompt = retriever.generate_prompt_for_generate_task(
-                        idx,
-                        ice,
-                        gen_field_replace_token=gen_field_replace_token,
-                        ice_template=ice_template,
-                        prompt_template=prompt_template)
-                    prompt_token_num = self.model.get_token_len_from_template(
-                        prompt, mode='gen')
-
-                    if isinstance(prompt_token_num, list):
-                        total_prompt_token_num = sum(prompt_token_num)
-                    else:
-                        total_prompt_token_num = prompt_token_num
-
-            prompt_list.append(prompt)
-        return prompt_list
+        return get_generation_prompt_list_from_retriever_indices(
+            model=self.model,
+            ice_idx_list=ice_idx_list,
+            retriever=retriever,
+            gen_field_replace_token=gen_field_replace_token,
+            max_seq_len=max_seq_len,
+            ice_template=ice_template,
+            prompt_template=prompt_template)
 
 
 @ICL_INFERENCERS.register_module()
@@ -694,3 +632,51 @@ class GLMChoiceInferencer(GenInferencer):
             sample['prediction']
             for sample in output_handler.results_dict.values()
         ]
+
+
+def get_generation_prompt_list_from_retriever_indices(
+        model,
+        ice_idx_list: List[List[int]],
+        retriever: BaseRetriever,
+        gen_field_replace_token: str,
+        max_seq_len: Optional[int] = None,
+        ice_template: Optional[PromptTemplate] = None,
+        prompt_template: Optional[PromptTemplate] = None):
+    prompt_list = []
+    for idx, ice_idx in enumerate(ice_idx_list):
+        ice = retriever.generate_ice(ice_idx, ice_template=ice_template)
+        prompt = retriever.generate_prompt_for_generate_task(
+            idx,
+            ice,
+            gen_field_replace_token=gen_field_replace_token,
+            ice_template=ice_template,
+            prompt_template=prompt_template)
+        if max_seq_len is not None:
+            prompt_token_num = model.get_token_len_from_template(prompt,
+                                                                 mode='gen')
+
+            if isinstance(prompt_token_num, list):
+                total_prompt_token_num = sum(prompt_token_num)
+            else:
+                total_prompt_token_num = prompt_token_num
+
+            while len(ice_idx) > 0 and total_prompt_token_num > max_seq_len:
+                ice_idx = ice_idx[:-1]
+                ice = retriever.generate_ice(ice_idx,
+                                             ice_template=ice_template)
+                prompt = retriever.generate_prompt_for_generate_task(
+                    idx,
+                    ice,
+                    gen_field_replace_token=gen_field_replace_token,
+                    ice_template=ice_template,
+                    prompt_template=prompt_template)
+                prompt_token_num = model.get_token_len_from_template(
+                    prompt, mode='gen')
+
+                if isinstance(prompt_token_num, list):
+                    total_prompt_token_num = sum(prompt_token_num)
+                else:
+                    total_prompt_token_num = prompt_token_num
+
+        prompt_list.append(prompt)
+    return prompt_list
