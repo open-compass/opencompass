@@ -407,7 +407,7 @@ class DefaultSummarizer:
                         err_str = f'{count} ({rate * 100:.1f}%)'
                     else:
                         err_str = str(count)
-            return [err_str] + ['-'] * 6
+            return [err_str] + ['-'] * 5
         total = stats.get('total')
         err = stats.get('error')
         if total:

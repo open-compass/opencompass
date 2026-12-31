@@ -271,6 +271,19 @@ class TestSummaryR11(unittest.TestCase):
         self.assertTrue(lines)
         self.assertIn('| 10 |', lines[0])
 
+    def test_detail_table_columns_consistent(self):
+        self._summarize()
+        path = os.path.join(self.dir, 'summary',
+                            'summary_20260101_000000_details.md')
+        content = open(path, encoding='utf-8').read()
+        table_rows = [
+            line for line in content.splitlines()
+            if line.startswith('| ') and not line.startswith('| ---')
+        ]
+        self.assertTrue(table_rows)
+        widths = {row.count('|') for row in table_rows}
+        self.assertEqual(len(widths), 1, f'ragged table rows: {table_rows}')
+
     def test_csv_and_md_format_unchanged(self):
         self._summarize()
         md = open(os.path.join(self.dir, 'summary',

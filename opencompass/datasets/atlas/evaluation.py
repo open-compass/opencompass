@@ -16,6 +16,7 @@ from opencompass.registry import (DICT_POSTPROCESSORS, ICL_EVALUATORS,
                                   ICL_PROMPT_TEMPLATES)
 from opencompass.utils import build_dataset_from_cfg, build_model_from_cfg
 from opencompass.utils.logging import get_logger
+from opencompass.utils.prediction import load_predictions
 
 logger = get_logger(__name__)
 
@@ -343,15 +344,17 @@ class ATLASLLMEvaluator(BaseEvaluator):
                 if osp.exists(
                         osp.join(inferencer.output_json_filepath,
                                  inferencer.output_json_filename)):
-                    output[key] = mmengine.load(
-                        osp.join(inferencer.output_json_filepath,
-                                 inferencer.output_json_filename))
+                    output[key] = load_predictions(osp.join(
+                        inferencer.output_json_filepath,
+                        inferencer.output_json_filename),
+                                                   view='legacy')
                 else:
                     inferencer.inference(retriever=retriever,
                                          prompt_template=self.prompt_template)
-                    output[key] = mmengine.load(
-                        osp.join(inferencer.output_json_filepath,
-                                 inferencer.output_json_filename))
+                    output[key] = load_predictions(osp.join(
+                        inferencer.output_json_filepath,
+                        inferencer.output_json_filename),
+                                                   view='legacy')
 
             mmengine.dump(output, f'{self._out_dir}'
                           f'_replica{self.dataset_replica_idx}'

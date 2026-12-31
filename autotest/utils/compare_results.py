@@ -16,6 +16,18 @@ _MEM_ADDR_RE = re.compile(r'0x[0-9a-fA-F]+')
 _VALUE_PREVIEW_MAX = 512
 _TEXT_DIFF_MAX_LINES = 2
 
+# Volatile fields introduced by the v2 prediction/result formats.  They vary
+# between two otherwise identical runs (timestamps, timings, request ids,
+# generated response ids, config paths/hashes derived from the run directory),
+# so they are stripped from both sides before the semantic comparison.
+_PREDICTION_META_DROP_KEYS = ('created_at', 'finished_at', 'config_ref',
+                              'opencompass')
+_PREDICTION_STATS_DROP_KEYS = ('latency_ms', 'wall_time_s')
+_PREDICTION_RECORD_DROP_KEYS = ('raw_ref', )
+_PREDICTION_DETAILS_DROP_KEYS = ('timing', 'request_id')
+_RESULT_META_DROP_KEYS = ('prediction_file_hash', 'config_hash')
+_RAW_STORE_SUFFIXES = ('.raw.jsonl.zst', '.raw.jsonl.gz', '.raw.jsonl')
+
 
 def _file_pair_abs_paths(path1: str, path2: str) -> str:
     """Absolute paths for a compared pair (for manual inspection)."""
@@ -51,6 +63,64 @@ def _canonicalize(obj: Any) -> Any:
 def _semantic_equal(a: Any, b: Any) -> bool:
     """True if canonicalized a and b are equal."""
     return _canonicalize(a) == _canonicalize(b)
+
+
+def _normalize_prediction_v2(obj: Any) -> Any:
+    """Strip volatile fields from a v2 prediction file for comparison."""
+    if not (isinstance(obj, dict) and isinstance(obj.get('meta'), dict)
+            and isinstance(obj.get('predictions'), dict)):
+        return obj
+    meta = {
+        k: v
+        for k, v in obj['meta'].items() if k not in _PREDICTION_META_DROP_KEYS
+    }
+    stats = meta.get('stats')
+    if isinstance(stats, dict):
+        meta['stats'] = {
+            k: v
+            for k, v in stats.items() if k not in _PREDICTION_STATS_DROP_KEYS
+        }
+    records: Dict[str, Any] = {}
+    for key, record in obj['predictions'].items():
+        if isinstance(record, dict):
+            record = {
+                k: v
+                for k, v in record.items()
+                if k not in _PREDICTION_RECORD_DROP_KEYS
+            }
+            details = record.get('details')
+            if isinstance(details, dict):
+                record['details'] = {
+                    k: v
+                    for k, v in details.items()
+                    if k not in _PREDICTION_DETAILS_DROP_KEYS
+                }
+        records[key] = record
+    return {'meta': meta, 'predictions': records}
+
+
+def _normalize_result_v2(obj: Any) -> Any:
+    """Strip volatile fields from a result file for comparison."""
+    if not (isinstance(obj, dict) and isinstance(obj.get('meta'), dict)):
+        return obj
+    meta = {
+        k: v
+        for k, v in obj['meta'].items() if k not in _RESULT_META_DROP_KEYS
+    }
+    return {**obj, 'meta': meta}
+
+
+def _normalize_for_compare(obj: Any, compare_type: str) -> Any:
+    if compare_type == 'predictions':
+        return _normalize_prediction_v2(obj)
+    if compare_type == 'results':
+        return _normalize_result_v2(obj)
+    return obj
+
+
+def _is_raw_store_file(name: str) -> bool:
+    lower = name.lower()
+    return any(lower.endswith(suffix) for suffix in _RAW_STORE_SUFFIXES)
 
 
 def _path_uses_do_sample(rel_path: str) -> bool:
@@ -382,6 +452,9 @@ def _json_pair_compare_reason(
         left = _normalize_lcb_results(left)
         right = _normalize_lcb_results(right)
 
+    left = _normalize_for_compare(left, compare_type)
+    right = _normalize_for_compare(right, compare_type)
+
     label1, label2 = os.path.basename(path1), os.path.basename(path2)
     do_sample = _path_uses_do_sample(rel_path)
 
@@ -448,6 +521,10 @@ def _latest_summary_files_by_dir(root: str) -> Dict[str, Dict[str, str]]:
         for name in files:
             lower = name.lower()
             if not lower.startswith('summary_'):
+                continue
+            # summary_<ts>_details.md contains per-run timings; it is not
+            # part of the deterministic summary comparison.
+            if lower.endswith('_details.md'):
                 continue
             ext = lower.rsplit('.', 1)[-1] if '.' in lower else ''
             if ext not in _SUMMARY_COMPARE_EXTS:
@@ -590,6 +667,8 @@ def compare_folders(
             if basename in results_ignore_list:
                 print(f'ignore case: {basename}')
                 continue
+            if _is_raw_store_file(basename):
+                continue
 
             rel_path = os.path.relpath(os.path.join(root, file), folder1)
             path1 = os.path.join(root, file)
@@ -619,6 +698,8 @@ def compare_folders(
     for root, _dirs, files in os.walk(folder2):
         for file in files:
             if file in results_ignore_list:
+                continue
+            if _is_raw_store_file(file):
                 continue
             rel_path = os.path.relpath(os.path.join(root, file), folder2)
             path1 = os.path.join(folder1, rel_path)
