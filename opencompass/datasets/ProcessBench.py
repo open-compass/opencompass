@@ -50,6 +50,7 @@ class ProcessBenchEvalDataset(BaseDataset):
 
 @ICL_EVALUATORS.register_module()
 class ProcessBenchEvaluator(BaseEvaluator):
+    """Expose the ProcessBench match as a per-sample correctness verdict."""
 
     def score(self, predictions, references):
         if len(predictions) != len(references):
@@ -71,6 +72,9 @@ class ProcessBenchEvaluator(BaseEvaluator):
             d['prediction'] = pred
             d['label'] = ref_label
             d['match'] = (pred == ref_label)
+            # Keep match for ProcessBench consumers and expose the shared
+            # verdict used by repeated evaluation and cascade scoring.
+            d['correct'] = d['match']
 
             res_data.append(d)
 
