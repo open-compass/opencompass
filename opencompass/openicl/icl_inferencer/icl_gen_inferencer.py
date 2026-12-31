@@ -25,7 +25,8 @@ from .icl_base_inferencer import BaseInferencer, GenInferencerOutputHandler
 
 from opencompass.utils.prediction import (  # isort: skip
     GenerationError, build_record_from_generation_result, compute_prompt_hash,
-    compute_sample_uid, compute_stats, is_error_record, raw_record_from_result)
+    compute_sample_uid, compute_stats, is_error_record,
+    legacy_text_from_prediction, raw_record_from_result)
 
 logger = get_logger(__name__)
 
@@ -400,8 +401,9 @@ class GenInferencer(BaseInferencer):
             with open(timer_filepath, 'a') as f:
                 f.write(json.dumps(time_dict) + '\n')
 
+        think_tag = getattr(self.model, 'think_tag', '</think>')
         return [
-            sample['prediction']
+            legacy_text_from_prediction(sample['prediction'], think_tag)
             for sample in output_handler.results_dict.values()
         ]
 
@@ -628,8 +630,9 @@ class GLMChoiceInferencer(GenInferencer):
             os.makedirs(output_json_filepath, exist_ok=True)
             output_handler.write_to_json(output_json_filepath,
                                          output_json_filename)
+        think_tag = getattr(self.model, 'think_tag', '</think>')
         return [
-            sample['prediction']
+            legacy_text_from_prediction(sample['prediction'], think_tag)
             for sample in output_handler.results_dict.values()
         ]
 

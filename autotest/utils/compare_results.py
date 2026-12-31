@@ -111,10 +111,11 @@ def _normalize_result_v2(obj: Any) -> Any:
 
 
 def _normalize_for_compare(obj: Any, compare_type: str) -> Any:
-    if compare_type == 'predictions':
-        return _normalize_prediction_v2(obj)
+    # Judge inference outputs are v2 prediction files even when they live
+    # under results/ (e.g. *_replica0.json), so normalize by shape first.
+    obj = _normalize_prediction_v2(obj)
     if compare_type == 'results':
-        return _normalize_result_v2(obj)
+        obj = _normalize_result_v2(obj)
     return obj
 
 

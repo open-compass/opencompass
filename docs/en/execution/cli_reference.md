@@ -41,7 +41,7 @@ When `config` is supplied, OpenCompass reads that file first. Shorthand construc
 | `-a`, `--accelerator {vllm,lmdeploy}` | None              | Attempt to convert supported local Hugging Face model configurations to vLLM or LMDeploy for one-stop deployment and evaluation. Unsupported model types remain unchanged and produce a warning. |
 | `--config-verbose`                    | `False`           | Print the loaded and processed experiment configuration.                                                                                           |
 | `-l`, `--lark`                        | `False`           | Enable Lark bot task notifications. The configuration must also provide `lark_bot_url`.                                                            |
-| `-f`, `--force {infer,eval,error}`    | None              | Force a rerun: `infer` reruns inference and cascades to evaluation, `eval` reruns evaluation only, and `error` reruns only samples whose inference failed. Only takes effect together with `-r/--reuse`; old files are renamed to `*.bak.<timestamp>`. Cannot be used with `-m viz` or `--dry-run`, and some combinations with `-m infer`/`-m eval` are rejected. |
+| `-f`, `--force {infer,eval,error}`    | None              | Force a rerun: `infer` reruns inference and reruns evaluation, `error` reruns inference for samples whose inference failed and reruns evaluation, and `eval` reruns evaluation only. Only takes effect together with `-r/--reuse`; old files are renamed to `*.bak.<timestamp>`. Cannot be used with `-m viz` or `--dry-run`, and some combinations with `-m infer`/`-m eval` are rejected. |
 
 ## Task Partitioning and Runner
 

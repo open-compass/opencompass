@@ -41,7 +41,7 @@ opencompass --help
 | `-a`, `--accelerator {vllm,lmdeploy}` | 无                | 尝试在一站式部署与评测中将支持的 Hugging Face 本地模型配置转换为 vLLM 或 LMDeploy 配置；不支持的模型类型保持不变并输出警告。                       |
 | `--config-verbose`                    | `False`           | 输出当前加载并处理后的实验配置。                                                                                                                   |
 | `-l`, `--lark`                        | `False`           | 启用飞书机器人任务通知，需要配置中同时提供 `lark_bot_url`。                                                                                        |
-| `-f`, `--force {infer,eval,error}`    | 无                | 强制重跑：`infer` 重跑推理并级联重跑评测，`eval` 只重跑评测，`error` 只重跑推理失败的样本。仅在配合 `-r/--reuse` 时生效；旧文件会重命名为 `*.bak.<时间戳>` 保留。不能与 `-m viz`、`--dry-run` 同时使用，与 `-m infer`/`-m eval` 的组合也有限制。 |
+| `-f`, `--force {infer,eval,error}`    | 无                | 强制重跑：`infer` 重跑推理并重跑评测，`error` 重跑推理失败样本的推理并重跑评测，`eval` 仅重跑评测。仅在配合 `-r/--reuse` 时生效；旧文件会重命名为 `*.bak.<时间戳>` 保留。不能与 `-m viz`、`--dry-run` 同时使用，与 `-m infer`/`-m eval` 的组合也有限制。 |
 
 ## 任务划分与 Runner
 
