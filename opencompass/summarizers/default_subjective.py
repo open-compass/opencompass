@@ -13,6 +13,7 @@ import tabulate
 from mmengine import ConfigDict
 
 from opencompass.utils import (LarkReporter, dataset_abbr_from_cfg,
+                               deal_with_judge_model_abbr,
                                get_infer_output_path, get_logger,
                                model_abbr_from_cfg)
 from opencompass.utils.prompt import get_prompt_hash
@@ -77,6 +78,7 @@ class DefaultSubjectiveSummarizer:
         formats. The contents of the four dictionaries are as follows:
 
         - raw_results: contains the raw results of each model on each dataset (excluding details).
+          For pairwise comparisons, only available results with numeric scores contribute to the mean.
         - parsed_results: contains the results of each model on each dataset for each metric, with metrics in METRIC_BLACKLIST being ignored.
         - dataset_metrics: contains the list of metrics for each dataset, consistent with the metrics in parsed_results. The list is ordered according to the METRIC_WHITELIST,
             with metrics appearing earlier considered more important.
@@ -94,51 +96,30 @@ class DefaultSubjectiveSummarizer:
             parsed_results.setdefault(model_abbr, {})
             raw_results.setdefault(model_abbr, {})
             for dataset in self.dataset_cfgs:
-                base_models = dataset.get('base_models', None)
+                dataset_abbr = dataset_abbr_from_cfg(dataset)
+                base_models = dataset.get('base_models')
                 if base_models is None:
-                    base_models_list = ['']
-                else:
-                    base_models_list = [item['abbr'] for item in base_models]
-
-                for idx, base_model_abbr in enumerate(base_models_list):
-                    dataset_abbr = dataset_abbr_from_cfg(dataset)
-                    origin_path = get_infer_output_path(model, dataset, osp.join(self.work_dir, 'results'))
-
-                    judger_info = '_judged-by--' + judge_abbr
-                    if base_model_abbr != '':
-                        temp_path, dataset_json_name = origin_path.rsplit('/', 1)[0], origin_path.rsplit('/', 1)[1]
-                        filepath = osp.join(
-                            temp_path.rsplit('/', 1)[0],
-                            base_model_abbr + '_' + temp_path.rsplit('/', 1)[1] + judger_info,
-                            dataset_json_name
-                        )
-                    else:
-                        filepath = osp.join(
-                            origin_path.rsplit('/', 1)[0] + judger_info,
-                            origin_path.rsplit('/', 1)[1])
+                    base_models = [None]
+                valid_count = 0
+                for base_model in base_models:
+                    models = (base_model, model) if base_model is not None else (model,)
+                    filepath = get_infer_output_path(
+                        deal_with_judge_model_abbr(models, dict(abbr=judge_abbr)),
+                        dataset, osp.join(self.work_dir, 'results'))
                     if not osp.exists(filepath):
                         continue
                     result = mmengine.load(filepath)
                     result = OrderedDict(sorted(result.items()))
                     result.pop('details', None)
-                    if idx == 0:
+                    # Keep a diagnostic if none of the comparisons yields a score.
+                    if valid_count == 0:
                         raw_results[model_abbr][dataset_abbr] = result
-                    else:
-                        for key, value in result.items():
-                            raw_results[model_abbr][dataset_abbr][key] = (raw_results[model_abbr][dataset_abbr][key] * idx + value) / (idx + 1)
-
-
                     if 'error' in result:
                         self.logger.debug(f'error in {model_abbr} {dataset_abbr} {result["error"]}')
                         continue
-                    _rst, _dm = {}, []
-                    for metric, score in result.items():
-                        if metric not in METRIC_BLACKLIST and isinstance(score, (int, float)):
-                            _rst[metric] = score
-                            _dm.append(metric)
-                        else:
-                            continue
-                    if len(_rst) == 0:
+                    _dm = [metric for metric, score in result.items()
+                           if metric not in METRIC_BLACKLIST and isinstance(score, (int, float))]
+                    if not _dm:
                         self.logger.warning(f'unknown result format: {result}, continue')
                         continue
                     _dm = sorted(_dm, key=lambda i: METRIC_WHITELIST.index(i) if i in METRIC_WHITELIST else len(METRIC_WHITELIST))
@@ -148,12 +129,15 @@ class DefaultSubjectiveSummarizer:
                         f'{dataset_abbr} has different metrics: {dataset_metrics[dataset_abbr]} vs {_dm}'
                     else:
                         dataset_metrics[dataset_abbr] = _dm
-                    if idx == 0:
-                        parsed_results[model_abbr][dataset_abbr] = _rst
-                    else:
-                        for key, value in _rst.items():
-                            parsed_results[model_abbr][dataset_abbr][key] = (parsed_results[model_abbr][dataset_abbr][key] * idx + value) / (idx + 1)
 
+                    # A missing or failed comparison has no weight, regardless of its position.
+                    average = raw_results[model_abbr][dataset_abbr]
+                    if valid_count:
+                        for key, value in result.items():
+                            if isinstance(value, (int, float)) and isinstance(average.get(key), (int, float)):
+                                average[key] = (average[key] * valid_count + value) / (valid_count + 1)
+                    valid_count += 1
+                    parsed_results[model_abbr][dataset_abbr] = {metric: average[metric] for metric in _dm}
 
         # dataset_eval_mode: {dataset_abbr: eval_mode}
         dataset_eval_mode : Dict[str, str] = {}
