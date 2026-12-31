@@ -176,6 +176,7 @@ Each timestamped run directory contains the following. For details about the str
 outputs/my_eval/<timestamp>/
 ├── configs/       # Snapshot of the effective configuration
 ├── logs/          # Task logs when debug mode is disabled
+├── manifest.jsonl # Append-only record of run artifacts
 ├── predictions/   # Per-sample model outputs
 ├── results/       # Dataset evaluation results and details
 └── summary/       # Summary tables, CSV files, and other formats

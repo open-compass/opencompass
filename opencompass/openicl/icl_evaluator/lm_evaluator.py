@@ -4,7 +4,6 @@ import random
 import re
 from typing import Dict, List, Optional, Union
 
-import mmengine
 from datasets import Dataset
 from mmengine.config import ConfigDict
 
@@ -13,6 +12,7 @@ from opencompass.openicl.icl_retriever import ZeroRetriever
 from opencompass.registry import DICT_POSTPROCESSORS, ICL_PROMPT_TEMPLATES
 from opencompass.utils import build_dataset_from_cfg, build_model_from_cfg
 from opencompass.utils.logging import get_logger
+from opencompass.utils.prediction import load_predictions
 
 
 def extract_dicts(data):
@@ -353,7 +353,7 @@ class LMEvaluator:
         else:
             self.inferencer.inference(retriever=retriever,
                                       prompt_template=self.prompt_tmpl)
-        output = mmengine.load(self.output_path)
+        output = load_predictions(self.output_path, view='legacy')
         return self.postprocess(output)
 
     def postprocess(self, output: Dict) -> Dict:

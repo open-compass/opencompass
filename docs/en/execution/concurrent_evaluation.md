@@ -11,7 +11,7 @@ main opencompass process
   ├─ heartbeat thread: writes the current time to <work_dir>/infer_heartbeat every 5 seconds
   │
   ├─ inference: OpenICLInferConcurrentTask (one process owns every dataset for one model)
-  │     ├─ replaces Gen/Chat/ChatML Inferencers with concurrent Parallel* versions
+  │     ├─ replaces Gen/Chat Inferencers with concurrent Parallel* versions
   │     ├─ limits request concurrency shared by all datasets with a global semaphore (max_workers)
   │     └─ continuously updates infer_status/<model abbr>/<dataset abbr>*.json
   │        (status: pending/running/done/fail, with total/completed progress)
@@ -38,15 +38,19 @@ The internal workflow is:
 
 Concurrency controls and related arguments are:
 
-| Argument        | Default                       | Configuration location and description                                                           |
-| --------------- | ----------------------------- | ------------------------------------------------------------------------------------------------ |
-| `max_workers`   | `min(32, CPU core count + 4)` | Model configuration field that controls the request-concurrency semaphore shared by all datasets |
-| `poll_interval` | 1.0                           | Top-level Task field specifying the dataset-scheduling poll interval in seconds                  |
-| `log_interval`  | 30.0                          | Top-level Task field specifying the progress-log interval in seconds                             |
+| Argument         | Default                       | Configuration location and description                                                                                                            |
+| ---------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `max_workers`    | `min(32, CPU core count + 4)` | Model configuration field that controls the request-concurrency semaphore shared by all datasets                                                  |
+| `poll_interval`  | 1.0                           | Top-level Task field specifying the dataset-scheduling poll interval in seconds                                                                   |
+| `log_interval`   | 30.0                          | Top-level Task field specifying the progress-log interval in seconds                                                                              |
+| `on_infer_error` | `record`                      | Top-level Task field; `record` records error samples and continues, `raise` aborts on the first request error                                     |
+| `max_error_rate` | `1.0`                         | Top-level Task field; when the error-sample share exceeds it, inference for that dataset is aborted and successful `tmp_*.jsonl` records are kept |
+
+At the end of the task, a stats summary line is logged for each executed dataset (`expected_total`, `processed`, `success`, `error`, `error_rate`, plus a `[TOTAL]` line when several datasets ran), followed by the effective `max_error_rate` and `on_infer_error` settings.
 
 ### Relationship to Parallel Inferencers
 
-`ParallelGenInferencer`, `ParallelChatInferencer`, and `ParallelChatMLInferencer` are concurrent subclasses of their corresponding single-dataset Inferencers. They fix `batch_size` at 1, use a thread pool to process multiple sample requests from the **same dataset** concurrently, write each result incrementally to `tmp_*.jsonl` so that completed samples can be skipped after a restart, and report progress through `progress_tracker`.
+`ParallelGenInferencer` and `ParallelChatInferencer` are concurrent subclasses of their corresponding single-dataset Inferencers. They fix `batch_size` at 1, use a thread pool to process multiple sample requests from the **same dataset** concurrently, write each result incrementally to `tmp_*.jsonl` so that completed samples can be skipped after a restart, and report progress through `progress_tracker`.
 
 The two layers are responsible for:
 
@@ -55,7 +59,7 @@ The two layers are responsible for:
 | Task       | `OpenICLInferConcurrentTask`  | Across datasets: one process manages several datasets, shares request budget, and writes status files |
 | Inferencer | `ParallelGenInferencer`, etc. | Within a dataset: sample-level concurrent requests, incremental output, and progress callbacks        |
 
-At runtime, the concurrent task **automatically** replaces `GenInferencer`/`ChatInferencer`/`ChatMLInferencer` in dataset configurations with the corresponding Parallel version and passes `max_infer_workers` plus a progress callback. Other inferencers such as `PPLInferencer` and `SCInferencer` are currently unsupported and raise an error.
+At runtime, the concurrent task **automatically** replaces `GenInferencer`/`ChatInferencer` in dataset configurations with the corresponding Parallel version and passes `max_infer_workers` plus a progress callback. Other inferencers such as `PPLInferencer` and `SCInferencer` are currently unsupported and raise an error.
 
 A Parallel Inferencer can also be used **on its own** by declaring it directly in Dataset `infer_cfg`, without the concurrent task:
 

@@ -14,8 +14,7 @@ from opencompass.registry import PARTITIONERS, RUNNERS, build_from_cfg
 from opencompass.runners import SlurmRunner
 from opencompass.summarizers import DefaultSummarizer
 from opencompass.utils import (HeartBeatManager, LarkReporter, get_logger,
-                               pretty_print_config, read_from_station,
-                               save_to_station)
+                               pretty_print_config)
 from opencompass.utils.repeat_analysis import analyze_repeat_predictions
 from opencompass.utils.run import (fill_eval_cfg, fill_infer_cfg,
                                    get_config_from_arg)
@@ -148,49 +147,36 @@ def parse_args():
         default=True,
         type=lambda x: False if x and x.lower() == 'false' else True
     )
-    parser.add_argument('--dump-res-length',
-                        help='dump the length of model responses',
-                        action='store_true',
-                        default=False)
+    parser.add_argument(
+        '-f',
+        '--force',
+        help='Force rerun: infer (rerun inference and cascade eval), '
+        'eval (rerun eval only), error (rerun only infer-error samples).',
+        choices=['infer', 'eval', 'error'],
+        default=None,
+        type=str)
+    parser.add_argument(
+        '--dump-pred-details',
+        help='Whether to dump prediction details (usage/cost/timing). '
+        'Defaults to True.',
+        nargs='?',
+        const=True,
+        default=None,
+        type=lambda x: False if x and x.lower() == 'false' else True)
+    parser.add_argument('--raw-store',
+                        help='Raw response store: on (default) or off.',
+                        choices=['on', 'off'],
+                        default=None,
+                        type=str)
     parser.add_argument('--analysis-repeat',
                         help='Analyze repeated predictions in viz stage.',
                         action='store_true',
                         default=False)
-    parser.add_argument(
-        '--dump-extract-rate',
-        help='Whether to dump the evaluation details, including the '
-        'correctness of each sample, bpb, etc.',
-        action='store_true',
-    )
-    # for the results persistence
-    parser.add_argument('-sp',
-        '--station-path',
-        help='Path to your results station.',
-        type=str,
-        default=None,
-    )
-    parser.add_argument('--station-overwrite',
-        help='Whether to overwrite the results at station.',
-        action='store_true',
-    )
-    parser.add_argument(
-        '--read-from-station',
-        help='Whether to save the evaluation results to the '
-             'data station.',
-        action='store_true',
-    )
     # for evaluation with multiple runs
     parser.add_argument('--dataset-num-runs',
         help='How many runs for one dataset',
         type=int,
         default=1,
-    )
-
-    parser.add_argument(
-        '--dump-only-message-path',
-        help='Where to dump message only',
-        type=str,
-        default=None,
     )
 
     # set srun args
@@ -281,6 +267,8 @@ def main():
         raise ValueError('The `--num-gpus` argument is deprecated, please use '
                          '`--hf-num-gpus` to describe number of gpus used for '
                          'the HuggingFace model instead.')
+    if args.dry_run and args.force:
+        raise ValueError('`--dry-run` cannot be used with `-f/--force`.')
 
     if args.dry_run:
         args.debug = True
@@ -306,11 +294,10 @@ def main():
         else:
             dir_time_str = args.reuse
         logger.info(f'Reusing experiements from {dir_time_str}')
-    elif args.mode in ['eval', 'viz'] and not args.read_from_station:
+    elif args.mode in ['eval', 'viz']:
         raise ValueError(
-            'You must specify -r or --reuse, or you have to specify '
-            '--read-from-station and --station-path when running in eval '
-            'or viz mode!')
+            'You must specify -r or --reuse when running in eval or viz '
+            'mode!')
 
     # update "actual" work_dir
     cfg['work_dir'] = osp.join(cfg.work_dir, dir_time_str)
@@ -319,19 +306,33 @@ def main():
 
     os.makedirs(osp.join(cfg.work_dir, 'configs'), exist_ok=True)
 
-    # dump config
+    # -f / --force cleanup (before partitioners / tasks are built)
+    from opencompass.utils.force_rerun import apply_force, validate_force_args
+    effective_force = validate_force_args(args.force, args.mode, args.reuse,
+                                          logger)
+    if effective_force:
+        apply_force(
+            cfg['work_dir'],
+            cfg.get('models', []),
+            cfg.get('datasets', []),
+            effective_force,
+            logger=logger,
+        )
+
+    # dump config (config_ref links this config file to the manifest)
     output_config_path = osp.join(cfg.work_dir, 'configs',
                                   f'{cfg_time_str}_{os.getpid()}.py')
+    from opencompass.utils.manifest import compute_config_hash
+    config_hash = compute_config_hash(cfg)
+    cfg['config_ref'] = {
+        'file': osp.relpath(output_config_path,
+                            cfg['work_dir']).replace(os.sep, '/'),
+        'hash': config_hash,
+    }
     cfg.dump(output_config_path)
     # Config is intentally reloaded here to avoid initialized
     # types cannot be serialized
     cfg = Config.fromfile(output_config_path, format_python_code=False)
-
-    # get existed results from station
-    if args.read_from_station:
-        existing_results_list = read_from_station(cfg, args)
-        rs_exist_results = [comb['combination'] for comb in existing_results_list]
-        cfg['rs_exist_results'] = rs_exist_results
 
     # report to lark bot if specify --lark
     if not args.lark:
@@ -390,12 +391,21 @@ def main():
             for task in tasks:
                 cfg.attack.dataset = task.datasets[0][0].abbr
                 task.attack = cfg.attack
-        if args.dump_res_length:
-            for task in tasks:
-                task.dump_res_length = True
-        if args.dump_only_message_path:
-            for task in tasks:
-                task.dump_only_message_path = args.dump_only_message_path
+
+        infer_task_cfg = cfg.get('infer', {}).get('runner', {}).get(
+            'task', {}) or {}
+        if args.dump_pred_details is not None:
+            pred_details = args.dump_pred_details
+        else:
+            pred_details = infer_task_cfg.get('dump_pred_details', True)
+        raw_store = (args.raw_store if args.raw_store is not None else
+                     infer_task_cfg.get('raw_store', 'on'))
+        for task in tasks:
+            task.dump_pred_details = pred_details
+            task.raw_store = raw_store
+            task.on_infer_error = infer_task_cfg.get('on_infer_error',
+                                                     'record')
+            task.max_error_rate = infer_task_cfg.get('max_error_rate', 1.0)
         infer_tasks = tasks
         infer_runner = runner
 
@@ -417,8 +427,6 @@ def main():
                         'space to save all the evaluation details. '
                         'Set --dump-eval-details False to skip the details dump')
             cfg.eval.runner.task.dump_details = True
-        if args.dump_extract_rate:
-            cfg.eval.runner.task.cal_extract_rate = True
         if args.partition is not None:
             if RUNNERS.get(cfg.eval.runner.type) == SlurmRunner:
                 cfg.eval.runner.partition = args.partition
@@ -465,10 +473,6 @@ def main():
             infer_runner(infer_tasks)
         if eval_runner is not None:
             _run_eval_tasks(eval_runner, eval_tasks)
-
-    # save to station
-    if args.station_path is not None or cfg.get('station_path') is not None:
-        save_to_station(cfg, args)
 
     # visualize
     if args.mode in ['all', 'eval', 'viz']:

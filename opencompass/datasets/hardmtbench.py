@@ -45,6 +45,7 @@ from opencompass.registry import (ICL_EVALUATORS, ICL_PROMPT_TEMPLATES,
                                   LOAD_DATASET, MODELS)
 from opencompass.utils import build_model_from_cfg, get_data_path
 from opencompass.utils.logging import get_logger
+from opencompass.utils.prediction import load_predictions
 
 from .base import BaseDataset
 
@@ -260,7 +261,8 @@ class HardMTBenchEvaluator(GenericLLMEvaluator):
             )
             inferencer.inference(retriever=ZeroRetriever(dataset),
                                  prompt_template=self.prompt_template)
-        return self._judge_postprocess(mmengine.load(output_path))
+        return self._judge_postprocess(
+            load_predictions(output_path, view='legacy'))
 
     def _gemba_da(self, test_set: Dataset, predictions: List[str]) -> Dict:
         scores = [None] * len(predictions)

@@ -200,6 +200,41 @@ class BaseModel:
             inputs = self.sync_inputs(inputs)
         return self.generate(inputs, max_out_len=max_out_len, **kwargs)
 
+    @staticmethod
+    def _wrap_generate_output(output, think_tag: str = '</think>'):
+        """Wrap a raw ``generate`` output into a GenerationResult."""
+        from opencompass.utils.prediction import GenerationResult
+
+        if isinstance(output, GenerationResult):
+            return output
+        if not isinstance(output, str):
+            return GenerationResult(content='', legacy_value=output)
+        if think_tag and think_tag in output:
+            reasoning, content = output.rsplit(think_tag, 1)
+            return GenerationResult(content=content, reasoning=reasoning)
+        return GenerationResult(content=output)
+
+    def generate_results(self, inputs: List[PromptType], max_out_len: int,
+                         **kwargs):
+        """Generate results as ``GenerationResult`` objects.
+
+        Default implementation delegates to ``generate`` and wraps the
+        returned strings (splitting reasoning on the last ``think_tag``).
+        """
+        outputs = self.generate(inputs, max_out_len=max_out_len, **kwargs)
+        think_tag = getattr(self, 'think_tag', '</think>')
+        return [
+            self._wrap_generate_output(output, think_tag) for output in outputs
+        ]
+
+    def generate_results_from_template(self, templates: List[PromptType],
+                                       max_out_len: int, **kwargs):
+        """Generate ``GenerationResult`` objects from templates."""
+        inputs = self.parse_template(templates, mode='gen')
+        if hasattr(self, 'sync_rank') and self.sync_rank:
+            inputs = self.sync_inputs(inputs)
+        return self.generate_results(inputs, max_out_len=max_out_len, **kwargs)
+
     def get_token_len_from_template(
             self,
             templates: Union[PromptType, List[PromptType]],

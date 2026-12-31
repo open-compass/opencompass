@@ -48,3 +48,4 @@ transformers>=4.29.1,<5.0.0
 tree-sitter==0.21.3
 tree_sitter_languages>=1.10.2
 typer
+zstandard

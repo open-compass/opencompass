@@ -72,6 +72,94 @@ def _extract_reasoning_content(message: Any) -> str:
     return ''
 
 
+def _get_field(obj: Any, key: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _to_plain(obj: Any, depth: int = 0) -> Any:
+    """Recursively convert SDK objects into JSON-compatible data."""
+    if depth > 20:
+        return repr(obj)
+    if obj is None or isinstance(obj, (bool, int, float, str)):
+        return obj
+    if isinstance(obj, dict):
+        return {str(k): _to_plain(v, depth + 1) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set)):
+        return [_to_plain(v, depth + 1) for v in obj]
+    model_dump = getattr(obj, 'model_dump', None)
+    if callable(model_dump):
+        try:
+            dumped = model_dump(mode='json')
+            if isinstance(dumped, dict):
+                return _to_plain(dumped, depth + 1)
+        except Exception:
+            pass
+    if hasattr(obj, '__dict__'):
+        try:
+            return {
+                str(k): _to_plain(v, depth + 1)
+                for k, v in vars(obj).items() if not str(k).startswith('_')
+            }
+        except Exception:
+            pass
+    return str(obj)
+
+
+def _response_to_dict(obj: Any) -> Optional[dict]:
+    """Serialize an SDK response object into a JSON-compatible dict."""
+    if obj is None:
+        return None
+    plain = _to_plain(obj)
+    if isinstance(plain, dict):
+        return plain
+    return {'repr': plain}
+
+
+def _extract_chat_usage(usage: Any) -> Optional[dict]:
+    """Map an OpenAI chat-completions usage object to the v2 usage block."""
+    if usage is None:
+        return None
+    prompt = _get_field(usage, 'prompt_tokens')
+    completion = _get_field(usage, 'completion_tokens')
+    if prompt is None and completion is None:
+        return None
+    details = _get_field(usage, 'completion_tokens_details')
+    reasoning = _get_field(details,
+                           'reasoning_tokens') if details is not None else None
+    prompt_details = _get_field(usage, 'prompt_tokens_details')
+    cached = _get_field(
+        prompt_details,
+        'cached_tokens') if prompt_details is not None else None
+    content = None
+    if completion is not None:
+        content = (completion -
+                   reasoning if reasoning is not None else completion)
+    return {
+        'input_tokens': prompt,
+        'output_tokens': completion,
+        'reasoning_tokens': reasoning,
+        'content_tokens': content,
+        'cached_input_tokens': cached,
+    }
+
+
+def _client_timing(latency_ms: Optional[float], queue_ms: Optional[float],
+                   wall_ms: Optional[float], attempts: int) -> dict:
+    timing = {'attempts': attempts}
+    if latency_ms is not None:
+        timing['latency_ms'] = round(latency_ms, 2)
+    timing.setdefault('ttft_ms', None)
+    if wall_ms is not None:
+        timing['wall_ms'] = round(wall_ms, 2)
+    if queue_ms is not None:
+        timing['queue_ms'] = round(queue_ms, 2)
+    return timing
+
+
 @MODELS.register_module()
 class OpenAI(BaseAPIModel):
     """Model wrapper around OpenAI's models.
@@ -267,23 +355,45 @@ class OpenAI(BaseAPIModel):
                 ))
         return results
 
+    def generate_results(self,
+                         inputs: List[PromptType],
+                         max_out_len: int = 512,
+                         temperature: float = 0.7,
+                         **kwargs) -> List:
+        if self.temperature is not None:
+            temperature = self.temperature
+        if len(inputs) == 1:
+            return [self._generate_result(inputs[0], max_out_len, temperature)]
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            return list(
+                tqdm(
+                    executor.map(
+                        self._generate_result,
+                        inputs,
+                        [max_out_len] * len(inputs),
+                        [temperature] * len(inputs),
+                    ),
+                    total=len(inputs),
+                    desc='Inferencing',
+                ))
+
     def _generate(self, input: PromptType, max_out_len: int,
                   temperature: float) -> str:
-        """Generate results given a list of inputs.
+        """Generate one output (legacy str interface)."""
+        result = self._generate_result(input, max_out_len, temperature)
+        if result.error is not None:
+            from opencompass.utils.prediction import GenerationError
+            raise GenerationError.from_error_dict(result.error)
+        return result.to_legacy_text(self.think_tag)
 
-        Args:
-            inputs (PromptType): A string or PromptDict.
-                The PromptDict should be organized in OpenCompass'
-                API format.
-            max_out_len (int): The maximum length of the output.
-            temperature (float): What sampling temperature to use,
-                between 0 and 2. Higher values like 0.8 will make the output
-                more random, while lower values like 0.2 will make it more
-                focused and deterministic.
+    def _generate_result(self, input: PromptType, max_out_len: int,
+                         temperature: float):
+        from opencompass.utils.prediction import (GenerationResult,
+                                                  build_error_dict,
+                                                  classify_exception,
+                                                  is_retryable_error,
+                                                  normalize_finish_reason)
 
-        Returns:
-            str: The generated string.
-        """
         assert isinstance(input, (str, list, PromptList))
 
         messages, max_out_len = self._preprocess_messages(
@@ -291,8 +401,18 @@ class OpenAI(BaseAPIModel):
             self.get_token_len)
         messages = self._messages_to_chat_completions(messages)
 
-        max_num_retries = 0
-        while max_num_retries < self.retry:
+        attempts = 0
+        wall_start = time.perf_counter()
+        last_exc = None
+        last_status = None
+        last_body = None
+        last_error_type = None
+        last_message = None
+        latency_ms = None
+        queue_ms = None
+
+        while attempts < max(1, self.retry):
+            attempts += 1
             key = self._next_valid_key()
 
             header = {
@@ -308,7 +428,12 @@ class OpenAI(BaseAPIModel):
                         self.org_ctr = 0
                 header['OpenAI-Organization'] = self.orgs[self.org_ctr]
 
+            queue_start = time.perf_counter()
             self.acquire()
+            queue_ms = (time.perf_counter() - queue_start) * 1000
+            t0 = time.perf_counter()
+            response = None
+            raw_response = None
             try:
                 if any(model in self.path
                        for model in OAI_REASONING_MODEL_LIST):
@@ -370,67 +495,152 @@ class OpenAI(BaseAPIModel):
                             f'Get response from {self.proxy_url}')
 
                 if raw_response.status_code != 200:
+                    last_status = raw_response.status_code
+                    last_body = raw_response.content.decode(errors='replace')
+                    last_exc = RuntimeError(
+                        f'Request failed with status code {last_status}')
+                    last_message = last_body[:2000]
+                    last_error_type = classify_exception(
+                        last_exc, status_code=last_status, message=last_body)
                     self.logger.error(f'Request failed with status code '
-                                      f'{raw_response.status_code}, response: '
-                                      f'{raw_response.content.decode()}')
+                                      f'{last_status}, response: '
+                                      f'{last_body}')
+                    if not is_retryable_error(last_error_type):
+                        break
                     continue
                 response = raw_response.json()
+                latency_ms = (time.perf_counter() - t0) * 1000
                 self.logger.debug(str(response))
+
+                usage_raw = response.get('usage') or {}
+                usage_block = _extract_chat_usage(usage_raw)
+                raw_cost = None
+                if isinstance(usage_raw, dict):
+                    raw_cost = usage_raw.get('cost')
+                choices = response.get('choices') or []
+                finish_raw = None
+                if choices and isinstance(choices[0], dict):
+                    finish_raw = choices[0].get('finish_reason')
+                finish_norm = normalize_finish_reason('openai_chat',
+                                                      finish_raw)
+                common = dict(
+                    finish_reason=finish_norm,
+                    finish_reason_raw=finish_raw,
+                    usage=usage_block,
+                    request_id=response.get('id'),
+                    timing=_client_timing(latency_ms, queue_ms,
+                                          (time.perf_counter() - wall_start) *
+                                          1000, attempts),
+                    raw_cost=raw_cost,
+                    raw_response=_response_to_dict(response),
+                    provider='openai_chat',
+                    api_style='raw_http',
+                )
+
                 if self.logprobs:
-                    return response['choices']
-                else:
-                    # Extract content and reasoning_content from response
-                    message = response['choices'][0]['message']
-                    content = message.get('content', '') or ''
-                    reasoning_content = _extract_reasoning_content(message)
+                    return GenerationResult(content=json.dumps(
+                        response['choices'], ensure_ascii=False),
+                                            **common)
 
-                    # Handle reasoning_content similar to OpenAISDK
-                    if reasoning_content:
-                        if self.verbose:
-                            self.logger.info(
-                                'Extracting reasoning content and tags.'
-                                'Reasoning Content: %s, \n'
-                                'Tags: %s, \n'
-                                'Content: %s', reasoning_content,
-                                self.think_tag, content)
+                message = choices[0].get('message', {}) if choices else {}
+                content = message.get('content', '') or ''
+                reasoning_content = _extract_reasoning_content(message)
+                if message.get('refusal'):
+                    common['finish_reason'] = 'refusal'
 
-                        return reasoning_content + self.think_tag + content
-                    else:
-                        return content.strip()
-            except requests.ConnectionError:
+                if reasoning_content:
+                    if self.verbose:
+                        self.logger.info(
+                            'Extracting reasoning content and tags.'
+                            'Reasoning Content: %s, \n'
+                            'Tags: %s, \n'
+                            'Content: %s', reasoning_content, self.think_tag,
+                            content)
+                    return GenerationResult(content=content,
+                                            reasoning=reasoning_content,
+                                            **common)
+                return GenerationResult(content=content.strip(), **common)
+            except requests.ConnectionError as e:
+                last_exc = e
+                last_error_type = 'connection'
+                last_message = str(e)
                 self.logger.error('Got connection error, retrying...')
-            except requests.JSONDecodeError:
-                self.logger.error(f'JsonDecode error, got status code '
-                                  f'{raw_response.status_code}, response: '
-                                  f'{raw_response.content.decode()}')
-            except KeyError:
-                if 'error' in response:
-                    if response['error']['code'] == 'rate_limit_exceeded':
+            except requests.JSONDecodeError as e:
+                last_exc = e
+                last_error_type = 'parse_error'
+                last_message = str(e)
+                if raw_response is not None:
+                    last_status = raw_response.status_code
+                    last_body = raw_response.content.decode(errors='replace')
+                    self.logger.error(f'JsonDecode error, got status code '
+                                      f'{last_status}, response: {last_body}')
+            except KeyError as e:
+                last_exc = e
+                if isinstance(response, dict) and 'error' in response:
+                    err = response['error']
+                    code = err.get('code') if isinstance(err, dict) else None
+                    etype = err.get('type') if isinstance(err, dict) else None
+                    last_message = str(err)
+                    if code == 'rate_limit_exceeded':
+                        last_error_type = 'rate_limit'
                         time.sleep(10)
                         self.logger.warning('Rate limit exceeded, retrying...')
                         continue
-                    elif response['error']['code'] == 'insufficient_quota':
+                    elif code == 'insufficient_quota':
+                        last_error_type = 'quota'
                         self.invalid_keys.add(key)
                         self.logger.warning(f'insufficient_quota key: {key}')
                         continue
-                    elif response['error']['code'] == 'invalid_prompt':
+                    elif code == 'invalid_prompt' or etype == 'invalid_prompt':
                         self.logger.warning('Invalid prompt: %s', str(input))
-                        return ''
-                    elif response['error']['type'] == 'invalid_prompt':
-                        self.logger.warning('Invalid prompt: %s', str(input))
-                        return ''
-
+                        return GenerationResult(
+                            content='',
+                            timing=_client_timing(
+                                latency_ms, queue_ms,
+                                (time.perf_counter() - wall_start) * 1000,
+                                attempts),
+                            provider='openai_chat',
+                            api_style='raw_http',
+                        )
+                    last_error_type = classify_exception(
+                        e, status_code=last_status, message=str(err))
                     self.logger.error(
                         'Find error message in response: %s',
-                        str(response['error']),
+                        str(err),
                     )
+                else:
+                    last_error_type = 'parse_error'
+                    last_message = str(e)
+            except Exception as e:
+                last_exc = e
+                last_status = getattr(e, 'status_code', last_status)
+                last_message = str(e)
+                last_error_type = classify_exception(e,
+                                                     status_code=last_status,
+                                                     message=last_message)
+                self.logger.error(f'error occurs at {self.url}')
+                self.logger.error(e)
+                if not is_retryable_error(last_error_type):
+                    break
             finally:
                 self.release()
-            max_num_retries += 1
 
-        raise RuntimeError('Calling OpenAI failed after retrying for '
-                           f'{max_num_retries} times. Check the logs for '
-                           'details.')
+        wall_ms = (time.perf_counter() - wall_start) * 1000
+        error = build_error_dict(
+            last_exc,
+            error_type=last_error_type or 'unknown',
+            message=last_message or (str(last_exc) if last_exc is not None else
+                                     'Calling OpenAI failed after retrying'),
+            status_code=last_status,
+            attempts=attempts,
+            raw_body=last_body,
+        )
+        return GenerationResult(
+            error=error,
+            provider='openai_chat',
+            api_style='raw_http',
+            timing=_client_timing(latency_ms, queue_ms, wall_ms, attempts),
+        )
 
     def _init_tokenizer(self):
         import tiktoken
@@ -822,26 +1032,54 @@ class OpenAISDK(OpenAI):
                       api_key=current_key,
                       http_client=http_client)
 
+    def generate_results(self,
+                         inputs: List[PromptType],
+                         max_out_len: int = 512,
+                         temperature: float = 0.7,
+                         **kwargs) -> List:
+        if self.temperature is not None:
+            temperature = self.temperature
+        if len(inputs) == 1:
+            return [self._generate_result(inputs[0], max_out_len, temperature)]
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            return list(
+                tqdm(
+                    executor.map(
+                        self._generate_result,
+                        inputs,
+                        [max_out_len] * len(inputs),
+                        [temperature] * len(inputs),
+                    ),
+                    total=len(inputs),
+                    desc='Inferencing',
+                ))
+
     def _generate(
         self,
         input: PromptType,
         max_out_len: int,
         temperature: float,
-        # timeout: int = 3600,
     ) -> str:
-        """Generate results given a list of inputs.
+        """Generate one output (legacy str interface)."""
+        result = self._generate_result(input, max_out_len, temperature)
+        if result.error is not None:
+            from opencompass.utils.prediction import GenerationError
+            raise GenerationError.from_error_dict(result.error)
+        return result.to_legacy_text(self.think_tag)
 
-        Args:
-            input (PromptType): A string or PromptDict.
-            max_out_len (int): The maximum length of the output.
-            temperature (float): What sampling temperature to use.
-            timeout (int, optional): Timeout in seconds for the API call.
-                Defaults to 3600 (60 minutes).
-
-        Returns:
-            str: The generated string.
-        """
+    def _generate_result(
+        self,
+        input: PromptType,
+        max_out_len: int,
+        temperature: float,
+    ):
         from openai import APIStatusError, BadRequestError
+
+        from opencompass.utils.prediction import (GenerationResult,
+                                                  build_error_dict,
+                                                  classify_exception,
+                                                  is_retryable_error,
+                                                  normalize_finish_reason)
         assert isinstance(input, (str, list, PromptList))
 
         messages, max_out_len = self._preprocess_messages(
@@ -849,8 +1087,18 @@ class OpenAISDK(OpenAI):
             self.get_token_len)
         messages = self._messages_to_chat_completions(messages)
 
-        num_retries = 0
-        while num_retries < self.retry:
+        attempts = 0
+        wall_start = time.perf_counter()
+        last_exc = None
+        last_status = None
+        last_body = None
+        last_error_type = None
+        last_message = None
+        latency_ms = None
+        queue_ms = None
+
+        while attempts < max(1, self.retry):
+            attempts += 1
             if any(model in self.path for model in OAI_REASONING_MODEL_LIST):
                 self.logger.warning(
                     f"'max_token' is unsupported for model {self.path}")
@@ -875,14 +1123,22 @@ class OpenAISDK(OpenAI):
 
             if self.openai_extra_kwargs:
                 query_data.update(self.openai_extra_kwargs)
+            if self.logprobs:
+                query_data.setdefault('logprobs', self.logprobs)
+            if self.top_logprobs is not None:
+                query_data.setdefault('top_logprobs', self.top_logprobs)
 
+            queue_start = time.perf_counter()
             self.acquire()
+            queue_ms = (time.perf_counter() - queue_start) * 1000
+            t0 = time.perf_counter()
             try:
                 if self.verbose:
                     self.logger.info('Start calling OpenAI API')
 
                 responses = self.openai_client.chat.completions.create(
                     **query_data, timeout=self.timeout)  # timeout in seconds
+                latency_ms = (time.perf_counter() - t0) * 1000
                 if self.verbose:
                     self.logger.info(
                         'Successfully get response from OpenAI API '
@@ -891,35 +1147,64 @@ class OpenAISDK(OpenAI):
                         self.logger.info(responses)
                     except Exception:
                         pass  # noqa F841
-                choice = responses.choices[0] if responses.choices else None
-                message = choice.message if choice else None
-                content = getattr(message, 'content', '') or ''
+
+                usage_obj = _get_field(responses, 'usage')
+                usage_block = _extract_chat_usage(usage_obj)
+                raw_cost = _get_field(
+                    usage_obj, 'cost') if usage_obj is not None else None
+                request_id = _get_field(responses, 'id')
+                raw_response = _response_to_dict(responses)
+
+                choices = _get_field(responses, 'choices') or []
+                choice = choices[0] if choices else None
+                message = _get_field(choice, 'message') if choice else None
+                content = _get_field(message, 'content') or ''
                 reasoning_content = _extract_reasoning_content(message)
+                finish_raw = _get_field(choice, 'finish_reason')
+                finish_norm = normalize_finish_reason('openai_chat',
+                                                      finish_raw)
+                if _get_field(message, 'refusal'):
+                    finish_norm = 'refusal'
+                common = dict(
+                    finish_reason=finish_norm,
+                    finish_reason_raw=finish_raw,
+                    usage=usage_block,
+                    request_id=request_id,
+                    timing=_client_timing(latency_ms, queue_ms,
+                                          (time.perf_counter() - wall_start) *
+                                          1000, attempts),
+                    raw_cost=raw_cost,
+                    raw_response=raw_response,
+                    provider='openai_chat',
+                    api_style='sdk',
+                )
+
                 has_content = content or reasoning_content
                 if not message or not has_content:
                     # There is case that server does not return any content
-                    if choice and choice.finish_reason == 'stop':
+                    if choice and finish_raw == 'stop':
                         self.logger.info(
                             'Server does not return any content '
                             'and stop reason is <stop>, '
                             'the input query is: %s', query_data)
-                        return ''
-                    if choice and choice.finish_reason == 'content_filter':
+                        return GenerationResult(content='', **common)
+                    if choice and finish_raw == 'content_filter':
                         self.logger.info(
                             'The answer for this question is filtered,'
                             'the stop reason is <content_filter>, '
                             'the input query is: %s', query_data)
-                        return ''
+                        return GenerationResult(content='', **common)
                     self.logger.error(
                         'Failed to extract content from the responses. '
                         'Please check the API response for detail information.'
                         'API responses: %s',
                         responses,
                     )
-                    num_retries += 1
+                    last_error_type = 'empty_response'
+                    last_message = 'Empty response from API'
+                    last_exc = RuntimeError(last_message)
                     continue
 
-                # Concat Reasoning Content and tags to content
                 if reasoning_content:
                     if self.verbose:
                         self.logger.info(
@@ -933,18 +1218,18 @@ class OpenAISDK(OpenAI):
                             self.think_tag,
                             content,
                         )
-                    return reasoning_content + self.think_tag + content
+                    return GenerationResult(content=content,
+                                            reasoning=reasoning_content,
+                                            **common)
 
-                else:
-                    return content
+                return GenerationResult(content=content, **common)
 
             except (BadRequestError, APIStatusError) as e:
-                # Handle BadRequest status
-                # You can specify self.status_code_mappings to bypass \
-                # API sensitivity blocks
-                # For example: status_code_mappings={400: 'Input data \
-                # may contain inappropriate content.'}
-                status_code = e.status_code
+                status_code = getattr(e, 'status_code', None)
+                last_exc = e
+                last_status = status_code
+                last_message = str(e)
+                last_body = getattr(getattr(e, 'response', None), 'text', None)
                 if (status_code is not None
                         and status_code in self.status_code_mappings):
                     error_message = self.status_code_mappings[status_code]
@@ -953,278 +1238,54 @@ class OpenAISDK(OpenAI):
                     self.logger.info(f'Status Code: {status_code}, \n'
                                      f'Original Error Message: {e}, \n'
                                      f'Return Message: {error_message} ')
-                    return error_message
-                else:
-                    self.logger.error(
-                        f'error occurs at {self.openai_api_base}')
-                    self.logger.error(e)
-            except Exception as e:
-                self.logger.error(f'error occurs at {self.openai_api_base}')
-                self.logger.error(e)
-            finally:
-                self.release()
-            num_retries += 1
-        raise RuntimeError('Calling OpenAI API failed after retrying for '
-                           f'{self.retry} times. Check the logs for details.')
-
-
-@MODELS.register_module()
-class OpenAISDKRollout(OpenAI):
-
-    def __init__(
-        self,
-        path: str = 'gpt-3.5-turbo',
-        max_seq_len: int = 16384,
-        query_per_second: int = 1,
-        rpm_verbose: bool = False,
-        retry: int = 2,
-        key: str | List[str] = 'ENV',
-        org: str | List[str] | None = None,
-        meta_template: Dict | None = None,
-        openai_api_base: str | List[str] = OPENAISDK_API_BASE,
-        openai_proxy_url: Optional[str] = None,
-        mode: str = 'none',
-        logprobs: bool | None = False,
-        top_logprobs: int | None = None,
-        temperature: float | None = None,
-        tokenizer_path: str | None = None,
-        extra_body: Dict | None = None,
-        verbose: bool = False,
-        http_client_cfg: dict = {},
-        status_code_mappings: dict = {},
-        think_tag: str = '</think>',
-        max_workers: Optional[int] = None,
-        openai_extra_kwargs: Dict | None = None,
-    ):
-        super().__init__(
-            path,
-            max_seq_len,
-            query_per_second,
-            rpm_verbose,
-            retry,
-            key,
-            org,
-            meta_template,
-            openai_api_base,
-            openai_proxy_url,
-            mode,
-            logprobs,
-            top_logprobs,
-            temperature,
-            tokenizer_path,
-            extra_body,
-            verbose=verbose,
-            max_workers=max_workers,
-        )
-        from openai import OpenAI
-
-        # support multiple api_base for acceleration
-        if isinstance(openai_api_base, List):
-            self.openai_api_base = random.choice(openai_api_base)
-        else:
-            self.openai_api_base = openai_api_base
-
-        if self.proxy_url or http_client_cfg:
-            if self.proxy_url:
-                http_client_cfg['proxies'] = {
-                    'http://': self.proxy_url,
-                    'https://': self.proxy_url,
-                }
-
-        self.openai_client = OpenAI(
-            base_url=self.openai_api_base,
-            api_key=key,
-            http_client=httpx.Client(
-                **http_client_cfg) if http_client_cfg else None,
-        )
-
-        if self.verbose:
-            self.logger.info(f'Used openai_client: {self.openai_client}')
-        self.status_code_mappings = status_code_mappings
-        self.think_tag = think_tag
-        self.openai_extra_kwargs = openai_extra_kwargs
-
-    def _generate(
-        self,
-        input: PromptList | str,
-        max_out_len: int,
-        temperature: float,
-        timeout: int = 3600,
-    ) -> str:
-        """Generate results given a list of inputs.
-
-        Args:
-            input (PromptType): A string or PromptDict.
-            max_out_len (int): The maximum length of the output.
-            temperature (float): What sampling temperature to use.
-            timeout (int, optional): Timeout in seconds for the API call.
-                Defaults to 3600 (60 minutes).
-
-        Returns:
-            str: The generated string.
-        """
-        from openai import APIStatusError, BadRequestError
-
-        assert isinstance(input, (str, PromptList))
-
-        messages, max_out_len = self._preprocess_messages(
-            input, max_out_len, self.max_seq_len, self.mode,
-            self.get_token_len)
-
-        num_retries = 0
-        while num_retries < self.retry:
-            self.wait()
-            if any(model in self.path for model in OAI_REASONING_MODEL_LIST):
-                self.logger.warning(
-                    f"'max_token' is unsupported for model {self.path}")
-                self.logger.warning(
-                    f'We use max_out_len: {max_out_len} for this query')
-                query_data = dict(
-                    model=self.path,
-                    max_completion_tokens=max_out_len,
-                    n=1,
-                    messages=messages,
-                    extra_body=self.extra_body,
-                )
-            else:
-                query_data = dict(
-                    model=self.path,
-                    max_tokens=max_out_len,
-                    n=1,
-                    temperature=self.temperature,
-                    messages=messages,
-                    extra_body=self.extra_body,
-                )
-
-            if self.openai_extra_kwargs:
-                query_data.update(self.openai_extra_kwargs)
-
-            self.acquire()
-            try:
-                if self.verbose:
-                    self.logger.info('Start calling OpenAI API')
-
-                responses = self.openai_client.chat.completions.create(
-                    **query_data,
-                    timeout=timeout,
-                    logprobs=True,
-                    top_logprobs=self.top_logprobs)  # timeout in seconds
-
-                if not responses.choices[0].logprobs or not responses.choices[
-                        0].logprobs.content:
-                    token_logprobs = None
-                    sum_neg_logprob = 0.0
-                    num_tokens = 0
-                else:
-                    token_logprobs = [
-                        c.logprob
-                        for c in responses.choices[0].logprobs.content
-                    ]
-                    sum_neg_logprob = -float(sum(token_logprobs))
-                    num_tokens = len(token_logprobs)
-
-                if not responses.choices[0].finish_reason:
-                    finish_reason = 'error'
-                else:
-                    finish_reason = responses.choices[0].finish_reason
-                rollout = dict(
-                    token_logprobs=token_logprobs,
-                    sum_neg_logprob=sum_neg_logprob,
-                    num_tokens=num_tokens,
-                    finish_reason=finish_reason,
-                )
-
-                if self.verbose:
-                    self.logger.info(
-                        'Successfully get response from OpenAI API '
-                        'with query: %s', query_data)
-                    try:
-                        self.logger.info(responses)
-                    except Exception:
-                        pass  # noqa F841
-                # Check if response is empty or content is empty
-                if (not responses.choices or not responses.choices[0].message
-                        or
-                    (not responses.choices[0].message.content and not getattr(
-                        responses.choices[0].message,
-                        'reasoning_content',
-                        '',
-                    ))):  # noqa: E125
-                    # There is case that server does not return any content
-                    if responses.choices[0].finish_reason == 'stop':
-                        self.logger.info(
-                            'Server does not return any content '
-                            'and stop reason is <stop>, '
-                            'the input query is: %s', query_data)
-                        return ''
-                    if responses.choices[0].finish_reason == 'content_filter':
-                        self.logger.info(
-                            'The answer for this question is filtered,'
-                            'the stop reason is <content_filter>, '
-                            'the input query is: %s', query_data)
-                        return ''
-                    self.logger.error(
-                        'Failed to extract content from the responses. '
-                        'Please check the API response for detail information.'
-                        'API responses: %s',
-                        responses,
+                    return GenerationResult(
+                        content=error_message,
+                        finish_reason='content_filter',
+                        finish_reason_raw=str(status_code),
+                        request_id=None,
+                        timing=_client_timing(
+                            latency_ms, queue_ms,
+                            (time.perf_counter() - wall_start) * 1000,
+                            attempts),
+                        provider='openai_chat',
+                        api_style='sdk',
+                        extra={'mapped_status_code': status_code},
                     )
-                    num_retries += 1
-                    continue
-
-                reasoning_content = (getattr(responses.choices[0].message,
-                                             'reasoning_content', '') or '')
-                content = responses.choices[0].message.content or ''
-                # Concat Reasoning Content and tags to content
-                if reasoning_content:
-                    if self.verbose:
-                        self.logger.info(
-                            'Follow'
-                            'vllm/reasoning/deepseek_r1_reasoning_parser'
-                            'to parse the reasoning content and tags'
-                            'Reasoning Content: %s, \n'
-                            'Tags: %s, \n'
-                            'Content: %s',
-                            reasoning_content,
-                            self.think_tag,
-                            content,
-                        )
-                    return dict(prediction=reasoning_content + self.think_tag +
-                                content,
-                                rollout=rollout)
-
-                else:
-                    return dict(prediction=content, rollout=rollout)
-
-            except (BadRequestError, APIStatusError) as e:
-                # Handle BadRequest status
-                # You can specify self.status_code_mappings to bypass \
-                # API sensitivity blocks
-                # For example: status_code_mappings={400: 'Input data \
-                # may contain inappropriate content.'}
-                status_code = e.status_code
-                if (status_code is not None
-                        and status_code in self.status_code_mappings):
-                    error_message = self.status_code_mappings[status_code]
-                    self.logger.error(
-                        f'error occurs at {self.openai_api_base}')
-                    self.logger.info(f'Status Code: {status_code}, \n'
-                                     f'Original Error Message: {e}, \n'
-                                     f'Return Message: {error_message} ')
-                    rollout_error = dict(token_logprobs=[None],
-                                         sum_neg_logprob=0.0,
-                                         num_tokens=0,
-                                         finish_reason='error')
-                    return dict(output=error_message, rollout=rollout_error)
-                else:
-                    self.logger.error(
-                        f'error occurs at {self.openai_api_base}')
-                    self.logger.error(e)
-            except Exception as e:
+                last_error_type = classify_exception(e,
+                                                     status_code=status_code,
+                                                     message=str(e))
                 self.logger.error(f'error occurs at {self.openai_api_base}')
                 self.logger.error(e)
+                if not is_retryable_error(last_error_type):
+                    break
+            except Exception as e:
+                last_exc = e
+                last_status = getattr(e, 'status_code', last_status)
+                last_message = str(e)
+                last_error_type = classify_exception(e,
+                                                     status_code=last_status,
+                                                     message=last_message)
+                self.logger.error(f'error occurs at {self.openai_api_base}')
+                self.logger.error(e)
+                if not is_retryable_error(last_error_type):
+                    break
             finally:
                 self.release()
-            num_retries += 1
-        raise RuntimeError('Calling OpenAI API failed after retrying for '
-                           f'{self.retry} times. Check the logs for details.')
+
+        wall_ms = (time.perf_counter() - wall_start) * 1000
+        error = build_error_dict(
+            last_exc,
+            error_type=last_error_type or 'unknown',
+            message=last_message
+            or (str(last_exc) if last_exc is not None else
+                'Calling OpenAI API failed after retrying'),
+            status_code=last_status,
+            attempts=attempts,
+            raw_body=last_body,
+        )
+        return GenerationResult(
+            error=error,
+            provider='openai_chat',
+            api_style='sdk',
+            timing=_client_timing(latency_ms, queue_ms, wall_ms, attempts),
+        )

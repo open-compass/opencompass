@@ -17,13 +17,12 @@ When given a complete experiment configuration, the tool constructs the tokenize
 
 ## Export Messages Only
 
-If the evaluation backend or template is unsuitable for Prompt Viewer, use `--dump-only-message-path` to export the constructed inputs. This argument currently supports only dataset configurations that use `GenInferencer`. Specify `--mode infer` as well to avoid proceeding to evaluation:
+If the evaluation backend or template is unsuitable for Prompt Viewer, use `tools/dump_messages.py` to export the constructed inputs without running inference:
 
 ```bash
-opencompass my_eval.py \
-    --mode infer \
-    --dump-only-message-path /opencompass-messages \
-    --debug
+python tools/dump_messages.py \
+    --config-path my_eval.py \
+    --dump-path /opencompass-messages
 ```
 
 The export directory is organized by model and dataset `abbr`:
@@ -40,4 +39,4 @@ Each line of the JSONL file corresponds to one sample:
 {"message": [{"role": "system", "content": "Answer concisely."}, {"role": "user", "content": "What is 1 + 1?"}], "gold": "2"}
 ```
 
-`message` is the result after the dataset template performs field substitution and few-shot composition and after the model `meta_template` is applied. `gold` is the unprocessed reference answer. Export occurs before `model.generate()`, so it does not apply the model's internal tokenizer chat template, tokenization, or API request conversion, and no model generation is performed. The task still initializes the model object and does not produce formal `predictions/` files that can be scored or reused.
+`message` is the result after the dataset template performs field substitution and few-shot composition and after the model `meta_template` is applied. `gold` is the unprocessed reference answer. Export occurs before `model.generate()`, so it does not apply the model's internal tokenizer chat template, tokenization, or API request conversion, and no model generation is performed. The script does not produce formal `predictions/` files that can be scored or reused.

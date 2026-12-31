@@ -37,7 +37,10 @@ class TestInferencerOutputHandler(unittest.TestCase):
                                                       'tmp_predictions.jsonl')
 
                 self.assertEqual(restored['0']['origin_prompt'], origin_prompt)
-                self.assertEqual(restored['0']['prediction'], 'answer')
+                prediction = restored['0']['prediction']
+                if isinstance(prediction, dict):
+                    prediction = prediction['content']
+                self.assertEqual(prediction, 'answer')
                 self.assertEqual(restored['0']['gold'], 'gold')
                 self.assertEqual(handler.dumped_indices, {'0'})
                 self.assertTrue(

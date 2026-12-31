@@ -8,6 +8,7 @@ outputs/my_eval/<timestamp>/
 ├── logs/
 │   ├── infer/     # Inference task logs
 │   └── eval/      # Evaluation task logs
+├── manifest.jsonl # Append-only record of run artifacts
 ├── predictions/   # Per-sample outputs produced by the Inferencer
 ├── results/       # Metrics and details produced by the Evaluator
 └── summary/       # Summary files produced by the Summarizer
@@ -29,32 +30,77 @@ Prediction files are written to `predictions/<model abbr>/<dataset abbr>.json`. 
 predictions/gpt-6-astra-response/demo_gsm8k.json
 ```
 
-Each file uses sample indices as keys and is the primary source for inspecting model inputs and raw outputs. A typical file has the following structure:
+Prediction files use schema v2 and contain two top-level objects, `meta` and `predictions`; `predictions` is keyed by sample index and is the primary source for inspecting model inputs and raw outputs. A typical file has the following structure (`details` and `raw_ref` appear when the corresponding features are enabled):
 
 ```json
 {
-    "0": {
-        "origin_prompt": [
-            {"role": "user", "content": "A printing press prints 36 pages in 4 minutes. How many pages can it print in 10 minutes?"}
-        ],
-        "prediction": "36 / 4 = 9 pages per minute, and 10 * 9 = 90. #### 90",
-        "gold": "Calculation... #### 90"
+    "meta": {
+        "schema_version": "2.0",
+        "created_at": "2026-09-08T14:15:30+08:00",
+        "finished_at": "2026-09-08T14:15:42+08:00",
+        "opencompass": {"version": "..."},
+        "task": {
+            "type": "OpenICLInferTask",
+            "inferencer": "GenInferencer",
+            "partition": {"partition_index": 0, "partition_total": 1}
+        },
+        "model": {"abbr": "gpt-6-astra-response"},
+        "dataset": {"abbr": "demo_gsm8k"},
+        "config_ref": {"file": "configs/20260908_141530_1234.py", "hash": "sha256:..."},
+        "stats": {
+            "total": 2,
+            "success": 2,
+            "error": 0,
+            "error_by_type": {},
+            "finish_reason": {"stop": 2, "length": 0, "content_filter": 0, "error": 0, "null": 0},
+            "tokens": {"input": 48, "output": 32, "reasoning": 0, "content": 32},
+            "cost": null,
+            "latency_ms": {"mean": 820.0, "p50": 810.0, "p95": 870.0, "max": 880.0},
+            "wall_time_s": 12.3
+        }
     },
-    "1": {
-        "origin_prompt": [
-            {"role": "user", "content": "A garment originally costs 120 yuan. What is its price after a 20% discount?"}
-        ],
-        "prediction": "120 * 0.8 = 96, so the price is 96 yuan. #### 96",
-        "gold": "Calculation... #### 96"
+    "predictions": {
+        "0": {
+            "idx": 0,
+            "sample_uid": "...",
+            "prompt_hash": "...",
+            "status": "success",
+            "error": null,
+            "origin_prompt": [
+                {"role": "user", "content": "A printing press prints 36 pages in 4 minutes. How many pages can it print in 10 minutes?"}
+            ],
+            "gold": "Calculation... #### 90",
+            "prediction": {"content": "36 / 4 = 9 pages per minute, and 10 * 9 = 90. #### 90", "reasoning": ""},
+            "finish_reason": "stop",
+            "finish_reason_raw": "stop",
+            "details": {
+                "usage": {"response": {...}, "local": {...}},
+                "cost": {"response": null, "computed": {...}},
+                "timing": {"client": {...}, "server": null},
+                "request_id": "..."
+            },
+            "raw_ref": {"file": "demo_gsm8k.raw.jsonl.zst", "offset": 123, "length": 456}
+        }
     }
 }
 ```
 
+- `meta`: records the schema version, start/finish times, OpenCompass version, task/model/dataset information, the `config_ref` pointing to the configuration snapshot, and file-level `stats` (total samples, success/error counts, error-type distribution, `finish_reason` distribution, token counts, cost, latency, and total inference wall time).
 - `origin_prompt`: the input sent to the model after processing by the dataset template and model template. Its exact structure depends on the templates and model class in use.
-- `prediction`: the model response saved by the Inferencer, before processing by `eval_cfg.pred_postprocessor`.
+- `prediction`: the model response saved by the Inferencer, normally a `{"content", "reasoning"}` object, before processing by `eval_cfg.pred_postprocessor`; when read in the legacy view it is reassembled into text (`reasoning + think_tag + content`).
 - `gold`: the original reference answer from the field specified by `reader_cfg.output_column`.
+- `status` / `error`: `status` is `success` or `error`; when a request ultimately fails, `error` records the error type (such as `timeout`, `rate_limit`, or `context_length_exceeded`) and message.
+- `finish_reason`: the normalized finish reason; `finish_reason_raw` preserves the raw value returned by the model or service.
+- `details`: per-call information, including token usage `usage` (`response` from the service, `local` from the local tokenizer), `cost`, `timing`, and `request_id`. `--dump-pred-details` is enabled by default; use `--dump-pred-details False` to disable it (`details` is then `null`).
+- `raw_ref`: points to the raw response store in the same directory, locating this sample's complete response object by file name, byte offset, and frame length.
 
-Depending on the task, files may also contain input or output lengths, PPL values, rollout data, or multi-turn results. Refer to the actual prediction file for its precise structure. When scores are abnormal, first verify that the sample is correct, the prompt is complete, and the response has not been truncated; then inspect the scoring stage.
+### Raw Response Store and Manifest
+
+By default, each sample's complete response object is also appended to `*.raw.jsonl.zst` next to the prediction file (requires `zstandard`; falls back to `*.raw.jsonl.gz` when unavailable). Each sample is stored as an independent compressed frame, and `raw_ref` in the prediction record gives its `offset` and `length`. Use `--raw-store off` to disable it.
+
+`manifest.jsonl` at the working-directory root is an append-only event stream recording the artifact paths, config hashes, and related stats written by each `infer`, `eval`, and `summary` stage (a `removed` event is also recorded when `--force` backs up old files), which can be used to trace how artifacts were produced.
+
+Depending on the task, files may also contain PPL values, rollout data, or multi-turn results (for multi-turn inference, `prediction` is a list of per-turn `{"content", "reasoning"}` dicts). Refer to the actual prediction file for its precise structure. When scores are abnormal, first verify that the sample is correct, the prompt is complete, and the response has not been truncated; then inspect the scoring stage.
 
 ## Results: Evaluation Metrics and Details
 
@@ -77,6 +123,8 @@ The evaluation stage reads the prediction file and source data, processes predic
 ```
 
 Metric names, value ranges, and the structure of `details` are defined by the specific Evaluator. Comparing prediction files with these details can reveal whether an error originates in answer extraction, reference-answer processing, or scoring logic.
+
+Result files also carry a `meta` field recording `infer_error_count`, `infer_error_rate`, `prediction_path`, `prediction_file_hash`, and `config_hash`.
 
 ## Summary: Aggregating Results
 
@@ -151,7 +199,7 @@ summarizer = dict(
 
 If any required subset or metric is missing, the entire group is marked as missing rather than being calculated from the remaining results. For large-scale evaluations, prefer maintained preset configurations under `opencompass/configs/summarizers/`.
 
-After a run, `summary/` contains `.txt`, `.csv`, and `.md` representations of the same table, such as `summary_20260908_141530.csv`. A similar table is also printed in the terminal:
+After a run, `summary/` contains `.csv`, `.md`, and `_details.md` files (such as `summary_20260908_141530.csv` and `summary_20260908_141530_details.md`). A similar table is also printed in the terminal:
 
 ```text
 dataset       version    metric    mode    gpt-6-astra-response
@@ -164,3 +212,5 @@ demo_gsm8k    1d7fe4     accuracy  gen                    79.69
 - `metric`: the metric name produced by the Evaluator;
 - `mode`: `gen`, `ppl`, `ll`, or `unknown`, as determined from the Inferencer type;
 - subsequent columns: model abbreviations and scores, one column per model.
+
+`_details.md` provides a per-model detail table that adds `n` (sample count), `err` (inference errors and share), `trunc%` (truncated share), `avg_in_tok` / `avg_out_tok` (average input/output tokens), `total_infer_time_s` (total inference time), and `total_infer_cost` (total inference cost) to `score`, followed by the raw results of each dataset (`raw results`). These columns show `-` when the prediction file has no v2 `meta` statistics.

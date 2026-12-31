@@ -216,7 +216,8 @@ class TestClaudeSDK(unittest.TestCase):
         thinking = {'type': 'enabled', 'budget_tokens': 1024}
         model, _, client = self.build_model(thinking=thinking)
         client.messages.create.return_value = types.SimpleNamespace(content=[
-            types.SimpleNamespace(type='thinking', thinking='Thinking process'),
+            types.SimpleNamespace(type='thinking',
+                                  thinking='Thinking process'),
             types.SimpleNamespace(type='text', text='Final answer'),
         ])
 
@@ -291,6 +292,23 @@ class TestClaudeSDK(unittest.TestCase):
         api_params = client.messages.create.call_args.kwargs
 
         self.assertTrue(api_params['stream'])
+
+    def test_streaming_timing_includes_stream_consumption(self):
+        """latency/ttft cover the full streaming request from t0."""
+        model, _, client = self.build_model(stream=True)
+
+        def slow_stream():
+            time.sleep(0.05)
+            yield types.SimpleNamespace(
+                type='content_block_delta',
+                delta=types.SimpleNamespace(type='text_delta', text='OK'))
+
+        client.messages.create.return_value = slow_stream()
+        result = model.generate_results(['hello'], max_out_len=64)[0]
+        timing = result.timing
+        self.assertGreaterEqual(timing['latency_ms'], 40)
+        self.assertGreaterEqual(timing['ttft_ms'], 40)
+        self.assertGreaterEqual(timing['wall_ms'], timing['latency_ms'])
 
     @patch.dict('os.environ', {}, clear=True)
     def test_generate_multiple_inputs_uses_progress_bar(self):

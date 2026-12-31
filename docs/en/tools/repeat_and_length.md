@@ -1,9 +1,9 @@
 # Analyzing Repetition and Response Length
 
-Adding `--dump-res-length` during inference writes response-length information into predictions. Adding `--analysis-repeat` during summarization analyzes abnormal repetition patterns:
+Prediction details include response-length information by default (`--dump-pred-details` is enabled by default). Adding `--analysis-repeat` during summarization analyzes abnormal repetition patterns:
 
 ```bash
-opencompass my_eval.py --dump-res-length --analysis-repeat
+opencompass my_eval.py --analysis-repeat
 ```
 
 To analyze existing results, use:

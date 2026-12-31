@@ -4,7 +4,6 @@ import re
 from copy import deepcopy
 from typing import Dict, List, Optional
 
-import mmengine
 from datasets import Dataset
 from mmengine.config import ConfigDict
 
@@ -17,6 +16,7 @@ from opencompass.registry import (ICL_EVALUATORS, ICL_PROMPT_TEMPLATES,
                                   LOAD_DATASET)
 from opencompass.utils import build_model_from_cfg, get_data_path
 from opencompass.utils.logging import get_logger
+from opencompass.utils.prediction import load_predictions
 
 from .base import BaseDataset
 
@@ -178,7 +178,7 @@ class AdvancedMathBenchEvaluator(GenericLLMEvaluator):
 
         cached = None
         if osp.exists(output_path):
-            cached = mmengine.load(output_path)
+            cached = load_predictions(output_path, view='legacy')
             if len(cached) != len(judge_messages):
                 logger.warning('AdvancedMathBench: cached judge output does '
                                'not match the current run, re-judging.')
@@ -206,7 +206,7 @@ class AdvancedMathBenchEvaluator(GenericLLMEvaluator):
                 retriever=ZeroRetriever(dataset),
                 prompt_template=RawPromptTemplate(
                     messages=[dict(expand_column='judge_messages')]))
-            cached = mmengine.load(output_path)
+            cached = load_predictions(output_path, view='legacy')
         return self._judge_postprocess(cached)
 
     def evaluate(self,

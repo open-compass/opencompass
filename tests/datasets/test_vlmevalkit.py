@@ -19,6 +19,7 @@ from opencompass.openicl.icl_inferencer import GenInferencer
 from opencompass.openicl.icl_raw_prompt_template import RawPromptTemplate
 from opencompass.openicl.icl_retriever import ZeroRetriever
 from opencompass.tasks import OpenICLEvalTask
+from opencompass.utils.prediction import load_predictions
 
 
 class FakeVLMEvalDataset:
@@ -898,7 +899,8 @@ class TestVLMEvalKitEndToEnd(unittest.TestCase):
                  'predictions.json').read_text(encoding='utf-8'))
 
             self.assertEqual(predictions, ['A', 'B'])
-            self.assertNotIn('sample_id', artifact['0'])
+            self.assertIn('predictions', artifact)
+            self.assertNotIn('sample_id', artifact['predictions']['0'])
             self.assertEqual(model.inputs[0][0]['content'][0]['type'], 'image')
             self.assertEqual(model.inputs[0][0]['content'][0]['image_url'],
                              '/images/101.jpg')
@@ -906,7 +908,9 @@ class TestVLMEvalKitEndToEnd(unittest.TestCase):
             def to_excel(frame, path, index=False):
                 Path(path).touch()
 
-            records = list(artifact.values())
+            legacy = load_predictions(
+                str(Path(temp_dir) / 'predictions.json'), view='legacy')
+            records = [legacy[str(i)] for i in range(len(legacy))]
             task = object.__new__(OpenICLEvalTask)
             task.eval_cfg = dict(evaluator=dict(type=VLMEvalKitEvaluator,
                                                 dataset_name='MMBench_DEV_EN',
@@ -917,7 +921,6 @@ class TestVLMEvalKitEndToEnd(unittest.TestCase):
             task.work_dir = temp_dir
             task.output_column = 'answer'
             task.dump_details = False
-            task.cal_extract_rate = False
             with patch(
                     'opencompass.evaluator.vlmevalkit.build_vlmeval_dataset',
                     return_value=fake), patch(
@@ -961,12 +964,15 @@ class TestVLMEvalKitEndToEnd(unittest.TestCase):
                  'predictions.json').read_text(encoding='utf-8'))
 
             self.assertEqual(predictions, ['B', 'B'])
-            self.assertNotIn('sample_id', artifact['0'])
+            self.assertIn('predictions', artifact)
+            self.assertNotIn('sample_id', artifact['predictions']['0'])
             self.assertEqual(
                 [part['type'] for part in model.inputs[0][0]['content']],
                 ['text', 'image', 'text', 'image', 'text'])
 
-            records = list(artifact.values())
+            legacy = load_predictions(
+                str(Path(temp_dir) / 'predictions.json'), view='legacy')
+            records = [legacy[str(i)] for i in range(len(legacy))]
             task = object.__new__(OpenICLEvalTask)
             task.eval_cfg = dict(evaluator=dict(type=VLMEvalKitEvaluator,
                                                 dataset_name='MMMU_Pro_10c',
@@ -977,7 +983,6 @@ class TestVLMEvalKitEndToEnd(unittest.TestCase):
             task.work_dir = temp_dir
             task.output_column = 'answer'
             task.dump_details = False
-            task.cal_extract_rate = False
 
             def to_excel(frame, path, index=False):
                 Path(path).touch()

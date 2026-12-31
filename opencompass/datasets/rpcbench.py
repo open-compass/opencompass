@@ -18,7 +18,6 @@ import os.path as osp
 import re
 from typing import Dict, List, Optional
 
-import mmengine
 import numpy as np
 from datasets import Dataset
 from mmengine.config import ConfigDict
@@ -31,6 +30,7 @@ from opencompass.registry import (ICL_EVALUATORS, ICL_PROMPT_TEMPLATES,
                                   LOAD_DATASET)
 from opencompass.utils import build_dataset_from_cfg, build_model_from_cfg
 from opencompass.utils.logging import get_logger
+from opencompass.utils.prediction import load_predictions
 
 from .base import BaseDataset
 
@@ -240,7 +240,7 @@ class RPCBenchLLMEvaluator(GenericLLMEvaluator):
                 inferencer.inference(
                     retriever=retriever,
                     prompt_template=self.prompt_templates[dim])
-            outputs[dim] = mmengine.load(output_path)
+            outputs[dim] = load_predictions(output_path, view='legacy')
         return outputs
 
     def score(self,

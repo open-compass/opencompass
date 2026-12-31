@@ -13,20 +13,17 @@ output_dir="$1"
 opencompass \
   --models hf_qwen_2_5_7b \
   --datasets demo_gsm8k_chat_gen \
-  --work-dir "$output_dir/regression_result1" \
-  --dump-res-length
+  --work-dir "$output_dir/regression_result1"
 
 opencompass \
   --models hf_qwen_2_5_7b \
   --datasets demo_gsm8k_chat_gen \
   --work-dir "$output_dir/regression_result2" \
-  --max-num-workers 2 \
-  --dump-res-length
+  --max-num-workers 2
 
 opencompass \
   --models hf_qwen_2_5_7b \
   --datasets demo_gsm8k_chat_gen \
   -a lmdeploy \
   --work-dir "$output_dir/regression_result3" \
-  --max-num-workers 2 \
-  --dump-res-length
+  --max-num-workers 2

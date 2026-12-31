@@ -3,7 +3,6 @@ import os.path as osp
 from copy import deepcopy
 from typing import Dict, List, Optional
 
-import mmengine
 from datasets import Dataset
 from mmengine.config import ConfigDict
 
@@ -14,6 +13,7 @@ from opencompass.registry import (DICT_POSTPROCESSORS, ICL_EVALUATORS,
                                   ICL_PROMPT_TEMPLATES, TEXT_POSTPROCESSORS)
 from opencompass.utils import build_dataset_from_cfg, build_model_from_cfg
 from opencompass.utils.logging import get_logger
+from opencompass.utils.prediction import load_predictions
 
 logger = get_logger(__name__)
 
@@ -164,7 +164,7 @@ class GenericLLMEvaluator(BaseEvaluator):
         self.inferencer.inference(retriever=retriever,
                                   prompt_template=self.prompt_template)
 
-        output = mmengine.load(self.output_path)
+        output = load_predictions(self.output_path, view='legacy')
         output = self._judge_postprocess(output)
         return self.output_postprocess(output, dataset)
 
