@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+from opencompass.openicl.icl_inferencer.icl_chat_inferencer import \
+    ChatInferencer
 from opencompass.openicl.icl_inferencer.icl_chat_inferencer_parallel import \
     ParallelChatInferencer
 
@@ -118,6 +120,36 @@ class TestParallelChatInferencer(unittest.TestCase):
                                             max_out_len=512)
         # Should not raise error
         inferencer._progress_update(5)
+
+    def test_every_preserves_gold_and_uses_generated_history(self):
+        retriever = MagicMock()
+        retriever.retrieve.return_value = [[]]
+        retriever.dataset_reader.input_columns = ['messages']
+        retriever.dataset_reader.output_column = None
+        self.mock_model.max_workers = 1
+        for cls in (ChatInferencer, ParallelChatInferencer):
+            with self.subTest(inferencer=cls.__name__):
+                messages = [
+                    dict(role='user', content='2+2'),
+                    dict(role='assistant', content='4'),
+                    dict(role='user', content='3+3'),
+                    dict(role='assistant', content='6'),
+                    dict(role='user', content='4+4'),
+                    dict(role='assistant'),
+                ]
+                retriever.test_ds = [dict(messages=messages)]
+                generate = self.mock_model.generate_from_template
+                generate.side_effect = [['5'], ['7'], ['8']]
+                inferencer = cls(model=self.mock_model,
+                                 infer_mode='every',
+                                 output_json_filepath=self.temp_dir)
+                result = inferencer.inference(retriever)['0']
+                self.assertEqual(result['gold'], ['4', '6', None])
+                self.assertEqual(result['prediction'], ['5', '7', '8'])
+                history = generate.call_args.args[0][0]
+                self.assertEqual([m['content'] for m in history],
+                                 ['2+2', '5', '3+3', '7', '4+4'])
+                self.assertEqual(messages[1]['content'], '4')
 
     @patch(
         'opencompass.openicl.icl_inferencer.icl_chat_inferencer_parallel.os.path.exists'  # noqa
