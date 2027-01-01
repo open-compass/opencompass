@@ -297,6 +297,8 @@ class ChatInferencer(BaseInferencer):
         )
 
     def infer_every(self, chat: List[dict], index: int, output_handler):
+        """Save each reference before using the generated reply as history."""
+        chat = [message.copy() for message in chat]
         assistant_indices = [
             i for i, item in enumerate(chat) if item['role'] == 'assistant'
         ]
@@ -306,15 +308,14 @@ class ChatInferencer(BaseInferencer):
             history = chat[:i]
             output = self.model.generate_from_template(
                 [history], max_out_len=self.max_out_len)[0]
-            chat[i]['content'] = output
             if not self.dialogue_mode:
                 output_handler.save_multiround_results(
                     origin_prompt=history[-1]['content'],
                     prediction=output,
                     idx=index,
-                    gold=chat[i]['content'],
+                    gold=chat[i].get('content'),
                 )
-                # index += 1
+            chat[i]['content'] = output
         if self.dialogue_mode:
             # dialogue mode for subjective evaluation
             assert len(chat) % 2 == 0
