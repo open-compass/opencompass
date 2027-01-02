@@ -47,25 +47,122 @@ class BiodataDataset(BaseDataset):
         return dataset
 
 
+_LATEX_TEXT_MACROS = (
+    'operatorname',
+    'mathrm',
+    'mathbf',
+    'mathit',
+    'mathsf',
+    'mathtt',
+    'textbf',
+    'textit',
+    'textrm',
+    'texttt',
+    'text',
+)
+
+
+def _strip_think_tags(text):
+    """Remove <think>...</think> reasoning segments before answer parsing."""
+    cleaned = re.sub(r'<think>.*?</think>',
+                     '',
+                     text,
+                     flags=re.DOTALL | re.IGNORECASE)
+    cleaned = re.sub(r'<think>.*',
+                     '',
+                     cleaned,
+                     flags=re.DOTALL | re.IGNORECASE)
+    close_matches = list(re.finditer(r'</think>', cleaned, re.IGNORECASE))
+    if close_matches:
+        cleaned = cleaned[close_matches[-1].end():]
+    return cleaned
+
+
+def _find_matching_brace(text, open_brace_idx):
+    """Return index of '}' matching '{' at open_brace_idx, or -1."""
+    depth = 0
+    i = open_brace_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '\\' and i + 1 < n:
+            i += 2
+            continue
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _extract_last_boxed(text):
+    """Extract the last balanced \\boxed{...} span from text."""
+    matches = []
+    idx = 0
+    marker = '\\boxed'
+    n = len(text)
+    while idx < n:
+        pos = text.find(marker, idx)
+        if pos == -1:
+            break
+        after = pos + len(marker)
+        if after < n and text[after].isalpha():
+            idx = after
+            continue
+        while after < n and text[after].isspace():
+            after += 1
+        if after < n and text[after] == '{':
+            end = _find_matching_brace(text, after)
+            if end != -1:
+                matches.append(text[after + 1:end])
+                idx = end + 1
+                continue
+        idx = pos + len(marker)
+    return matches[-1].strip() if matches else None
+
+
+def _unwrap_latex_macros(text):
+    """Unwrap balanced single-argument LaTeX text/font macros."""
+    macro_re = re.compile(r'\\(?:' + '|'.join(_LATEX_TEXT_MACROS) + r')\s*\{')
+    current = text
+    while True:
+        changed = False
+        out = []
+        pos = 0
+        for m in macro_re.finditer(current):
+            if m.start() < pos:
+                continue
+            open_idx = m.end() - 1
+            close_idx = _find_matching_brace(current, open_idx)
+            if close_idx == -1:
+                continue
+            out.append(current[pos:m.start()])
+            out.append(current[open_idx + 1:close_idx])
+            pos = close_idx + 1
+            changed = True
+        if not changed:
+            break
+        out.append(current[pos:])
+        current = ''.join(out)
+    return current
+
+
 def extract_boxed_text(text):
-    # 提取boxed中的内容 - 修正正则表达式以正确匹配嵌套结构
-    pattern = re.compile(r'\\boxed\{((?:[^{}]|{[^{}]*})*)\}', re.DOTALL)
-    matches = pattern.findall(text)
-    if not matches:
+    if not isinstance(text, str):
+        return None
+    cleaned = _strip_think_tags(text)
+    boxed_content = _extract_last_boxed(cleaned)
+    if boxed_content is None:
         return None
 
-    # 取第一个匹配的内容
-    boxed_content = matches[-1].strip()
-
-    # 只有当存在完整的\text{...}时才去掉包装，否则保持原样
-    # 使用更严格的正则表达式，确保\text{...}是完整的
-    clean_content = re.sub(r'\\text\{([^}]*)\}', r'\1', boxed_content)
-
+    clean_content = _unwrap_latex_macros(boxed_content)
     # 去掉LaTeX转义符
-    # 处理常见的LaTeX转义字符
     clean_content = re.sub(r'\\(.)', r'\1', clean_content)
 
-    return clean_content
+    return clean_content.strip()
 
 
 @ICL_EVALUATORS.register_module()
@@ -113,9 +210,12 @@ class BiodataClsEvaluator(BaseEvaluator):
 
 
 def extract_number(text):
+    if not isinstance(text, str):
+        return None
+    cleaned = _strip_think_tags(text)
     pattern = re.compile(
         r'(?:<NUMBER>\s*|\\boxed\{)\s*(-?\d*\.?\d+)\s*(?:</NUMBER>|\})')
-    matches = pattern.findall(text)
+    matches = pattern.findall(cleaned)
     if not matches:
         return None
     return [float(match) for match in matches][-1]
@@ -240,6 +340,7 @@ class BiodataStringEvaluator(BaseEvaluator):
             detail = {'pred': pred, 'answer': ans}
             if not pred:
                 detail['f1'] = 0
+                details.append(detail)
                 all_f1.append(0)
                 continue
             pred_set = set(p.lower().strip() for p in pred.split(',')
