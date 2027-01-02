@@ -23,6 +23,40 @@ from moleculariq_core.rewards.index_reward import \
     multi_index_identification_reward  # noqa: E402
 
 
+class _DuplicateKeyError(ValueError):
+    """Raised when a JSON object contains duplicate keys."""
+
+
+def _reject_duplicate_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise _DuplicateKeyError(f'Duplicate JSON key: {key!r}')
+        obj[key] = value
+    return obj
+
+
+def _strip_think_tags(text):
+    """Remove reasoning <think>...</think> blocks before answer extraction."""
+    cleaned = re.sub(r'<think>.*?</think>',
+                     '',
+                     text,
+                     flags=re.DOTALL | re.IGNORECASE)
+    cleaned = re.sub(r'<think>.*',
+                     '',
+                     cleaned,
+                     flags=re.DOTALL | re.IGNORECASE)
+    close_matches = list(re.finditer(r'</think>', cleaned, re.IGNORECASE))
+    if close_matches:
+        cleaned = cleaned[close_matches[-1].end():]
+    return cleaned
+
+
+def _loads_unique_json_dict(raw):
+    parsed = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
+    return parsed if isinstance(parsed, dict) else None
+
+
 def extract_json(prediction):
     """从模型输出的 <answer>...</answer> 标签中提取内容。
 
@@ -31,36 +65,38 @@ def extract_json(prediction):
       <answer>"smiles": "CC(O)C"</answer>
 
     返回值：
-      - dict：内容可解析为 JSON 对象时
+      - dict：内容可解析为无重复键的 JSON 对象时
       - str：内容为裸数字或 SMILES 等纯字符串时
-      - None：未找到标签或内容为空时
+      - None：未找到标签、内容为空、或 JSON 含重复键时
     """
     if not isinstance(prediction, str):
         return None
-    match = re.search(r'<answer>(.*?)</answer>', prediction,
-                      re.DOTALL | re.IGNORECASE)
-    if not match:
+    cleaned = _strip_think_tags(prediction)
+    matches = re.findall(r'<answer>(.*?)</answer>', cleaned,
+                         re.DOTALL | re.IGNORECASE)
+    if not matches:
         return None
-    content = match.group(1).strip()
+    content = matches[-1].strip()
     if not content:
         return None
-    # 已是完整 JSON 对象
+
+    candidates = []
     if content.startswith('{'):
-        try:
-            return json.loads(content)
-        except json.JSONDecodeError:
-            pass
-    # 裸 key-value 对，补上大括号
-    try:
-        return json.loads('{' + content + '}')
-    except json.JSONDecodeError:
-        pass
-    # 模型有时输出 "key": value} (有结尾 } 但无开头 {)，去掉多余 } 再试
+        candidates.append(content)
+    candidates.append('{' + content + '}')
     if not content.startswith('{') and content.endswith('}'):
+        candidates.append('{' + content[:-1] + '}')
+
+    for candidate in candidates:
         try:
-            return json.loads('{' + content[:-1] + '}')
+            parsed = _loads_unique_json_dict(candidate)
+            if parsed is not None:
+                return parsed
+        except _DuplicateKeyError:
+            return None
         except json.JSONDecodeError:
-            pass
+            continue
+
     # 兜底：返回原始字符串（裸数字、SMILES 等）
     return content
 
@@ -80,7 +116,9 @@ class MoleculariqDataset(BaseDataset):
                     continue
                 item = json.loads(line)
                 # generation 任务 target 为 null，ground_truth 取 constraints
-                ground_truth = item.get('target') or item.get('constraints')
+                target = item.get('target')
+                ground_truth = (target if target is not None else
+                                item.get('constraints'))
                 new_data.append({
                     'id': item['uid'],
                     'prompt': item['question'],
@@ -118,7 +156,7 @@ class MoleculariqCountEvaluator(BaseEvaluator):
                 })
                 continue
 
-            valids.append(1)
+            valids.append(1 if isinstance(pred, dict) else 0)
             reward = multi_count_dict_reward(pred, ref)
             scores.append(reward)
             details.append({
@@ -165,7 +203,7 @@ class MoleculariqIndexEvaluator(BaseEvaluator):
                 })
                 continue
 
-            valids.append(1)
+            valids.append(1 if isinstance(pred, dict) else 0)
             reward = multi_index_identification_reward(pred, ref)
             scores.append(reward)
             details.append({
