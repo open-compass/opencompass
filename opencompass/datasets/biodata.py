@@ -321,16 +321,20 @@ def count_f1_max(pred, target):
         target (Tensor): binary targets of shape :math:`(B, N)`
 
     Returns:
-        float: The maximum F1 score or 0.0 if inputs are empty.
+        Tensor: 0-d tensor containing the maximum F1 score.
     """
-    # Check if either pred or target is empty
+    zero = pred.new_tensor(0.0, dtype=torch.float32)
     if pred.numel() == 0 or target.numel() == 0:
-        print('Empty input provided. Returning F1 score of 0.0.')
-        return 0.0
+        return zero
+    if not torch.isfinite(pred).all() or not torch.isfinite(target).all():
+        return zero
 
-    # Proceed with the original logic if inputs are not empty
+    pred = pred.float()
+    target = target.float()
+    if not (pred > 0).any() or not (target > 0).any():
+        return zero
+
     order = pred.argsort(descending=True, dim=1, stable=True)
-    # print(f"order: {order}")
     target = target.gather(1, order)
     precision = target.cumsum(1) / torch.ones_like(target).cumsum(1)
     recall = target.cumsum(1) / (target.sum(1, keepdim=True) + 1e-10)
@@ -338,8 +342,9 @@ def count_f1_max(pred, target):
     is_start = torch.zeros_like(target).bool()
     is_start[:, 0] = 1
     is_start = torch.scatter(is_start, 1, order, is_start)
-    # print("isstart {}".format(is_start))
-    all_order = pred.flatten().argsort(descending=True, stable=True)
+    flat_pred = pred.flatten()
+    all_order = flat_pred.argsort(descending=True, stable=True)
+    sorted_scores = flat_pred[all_order]
     order = order + torch.arange(
         order.shape[0], device=order.device).unsqueeze(1) * order.shape[1]
     order = order.flatten()
@@ -361,11 +366,19 @@ def count_f1_max(pred, target):
     all_f1 = 2 * all_precision * all_recall / (all_precision + all_recall +
                                                1e-10)
 
-    if torch.isnan(all_f1).any():
-        print(f'NaN encountered in F1 score computation. all_f1: {all_f1}')
-        return 0.0
+    # Evaluate only at positive thresholds and the end of each tied score group
+    is_group_end = torch.ones_like(sorted_scores, dtype=torch.bool)
+    if sorted_scores.numel() > 1:
+        is_group_end[:-1] = sorted_scores[:-1] != sorted_scores[1:]
+    valid_thresholds = (sorted_scores > 0) & is_group_end
+    if not valid_thresholds.any():
+        return zero
 
-    return all_f1.max()
+    valid_f1 = all_f1[valid_thresholds]
+    if torch.isnan(valid_f1).any():
+        return zero
+
+    return valid_f1.max()
 
 
 @ICL_EVALUATORS.register_module()
@@ -498,7 +511,10 @@ class BiodataECNumberEvaluator(BaseEvaluator):
                 'error': 'predictions and references have different '
                 'length'
             }
+        if not predictions:
+            return {'score': 0.0, 'details': []}
 
+        ec_pattern = r'\d+\.\d+\.\d+\.(?:-|n?\d+)'
         all_preds = []
         all_labels = []
         details = []
@@ -510,8 +526,8 @@ class BiodataECNumberEvaluator(BaseEvaluator):
             if not pred:
                 result_ec = []
             else:
-                result_ec = re.findall(r'\d+\.\d+\.\d+\.\-?\d*', pred)
-            label_ec = re.findall(r'\d+\.\d+\.\d+\.\-?\d*', ans)
+                result_ec = re.findall(ec_pattern, pred)
+            label_ec = re.findall(ec_pattern, ans)
 
             # Convert EC numbers to multi-hot vectors
             pred_multihot = self.ec_to_multihot(result_ec, self.ec_labels)
@@ -529,10 +545,7 @@ class BiodataECNumberEvaluator(BaseEvaluator):
         all_labels = torch.stack(all_labels)
 
         # Compute the Fmax score
-        try:
-            fmax_score = count_f1_max(all_preds, all_labels)
-        except ValueError:
-            fmax_score = None
+        fmax_score = count_f1_max(all_preds, all_labels)
 
         return {'score': fmax_score.item() * 100, 'details': details}
 
@@ -752,6 +765,8 @@ def multiple_label_auc(y_true, y_pred):
             continue
         per_class.append(roc_auc_score(yt, ys))
     per_class = np.array(per_class, dtype=float)
+    if np.isnan(per_class).all():
+        return 0.0
     macro_auc = np.nanmean(per_class)  # 仅对有效类取均值
     return float(macro_auc)
 
@@ -1107,6 +1122,21 @@ class BiodataAucEvaluator(BaseEvaluator):
             return {
                 'error': 'predictions and references have different length'
             }
+        if not predictions:
+            return {'auc': 0.0, 'details': []}
+
+        if self.predefined_labels is not None:
+            labels = sorted(label.lower().strip()
+                            for label in self.predefined_labels)
+        else:
+            discovered = set()
+            for ans in references:
+                discovered.update(a.lower().strip() for a in ans.split(',')
+                                  if a.strip())
+            labels = sorted(discovered)
+
+        if not labels:
+            return {'auc': 0.0, 'details': []}
 
         details = []
         # 用于存储所有样本的二进制标签和预测分数
@@ -1120,21 +1150,18 @@ class BiodataAucEvaluator(BaseEvaluator):
             detail = {'pred': pred, 'answer': ans}
             if not pred:
                 # 为空预测创建全零向量
-                cur_pred = [0 for _ in self.predefined_labels]
+                cur_pred = [0 for _ in labels]
             else:
                 pred_set = set(p.lower().strip() for p in pred.split(',')
                                if p.strip())
-                cur_pred = [
-                    0 if p in pred_set else 1 for p in self.predefined_labels
-                ]
+                cur_pred = [1 if p in pred_set else 0 for p in labels]
             ans_set = set(a.lower().strip() for a in ans.split(',')
                           if a.strip())
-            cur_true = [
-                0 if p in ans_set else 1 for p in self.predefined_labels
-            ]
+            cur_true = [1 if p in ans_set else 0 for p in labels]
             y_true.append(cur_true)
             y_pred.append(cur_pred)
-            detail['auc'] = multiple_label_auc([cur_true], [cur_pred]) * 100
+            # Single-sample ROC-AUC is undefined per class; keep schema key.
+            detail['auc'] = None
             details.append(detail)
 
         score = multiple_label_auc(y_true, y_pred)
