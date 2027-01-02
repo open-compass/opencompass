@@ -35,9 +35,14 @@ def bbh_mcq_postprocess(text: str) -> str:
     text = re.split(r'\n[ \t]*Q:', text.strip(), maxsplit=1)[0]
     # A bare choice can introduce a justification. Leave prose such as
     # "A Beautiful Mind (C)" to the parenthesized option search below.
-    choices = re.findall(
-        r'(?i:\banswer is)\b\s*(?::\s*)?(?:\*\*)?\(?([A-Z])\b'
+    # Ignore hypothetical/conditional clauses like "If the answer is A, ...".
+    matches = re.findall(
+        r'(?i:(?P<cond>\b(?:even\s+if|what\s+if|in\s+case|given\s+that'
+        r'|if|unless|whether|whenever|when|suppose|supposing'
+        r'|assuming|imagine|provided)\s+(?:the\s+)?answer\s+(?:is|was))'
+        r'|(?P<ans>answer\s+is))\b\s*(?::\s*)?(?:\*\*)?\(?([A-Z])\b'
         r'(?=[ \t]*(?:$|[^\w \t]|(?i:because|since)\b))', text)
+    choices = [choice for cond, _, choice in matches if not cond]
     if choices:
         return choices[-1]
 

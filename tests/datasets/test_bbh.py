@@ -134,6 +134,33 @@ class TestBBHMcq(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(bbh_mcq_postprocess(text), expected)
 
+    def test_mcq_postprocess_ignores_hypothetical_followups(self):
+        for text in [
+                'So the answer is (C). If the answer is A, Bob would lie.',
+                'So the answer is (C). If the answer is (A), Bob would lie.',
+                'So the answer is C. If the answer is A, Bob would lie.',
+                'So the answer is (C). Even if the answer is A, '
+                'Bob would lie.',
+                'So the answer is (C). What if the answer is A? '
+                'Bob would lie.',
+                'So the answer is (C). Assuming the answer is A, '
+                'Bob would lie.',
+                'So the answer is (C). Suppose the answer is A, '
+                'then Bob would lie.',
+                'So the answer is (C). Unless the answer is A, '
+                'Bob tells the truth.',
+                'So the answer is (C). When the answer is A, Bob lies.',
+                'So the answer is (C). Whether the answer is A or B, '
+                'Bob lies.',
+                'If the answer is (A), Bob lies; otherwise, '
+                'the answer is (C).',
+                'So the answer is (C). If the answer was A, '
+                'Bob would lie.',
+                'So the answer is (C). If answer is A, Bob would lie.',
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(bbh_mcq_postprocess(text), 'C')
+
     def test_mcq_postprocess_keeps_single_answer_behaviour(self):
         self.assertEqual(bbh_mcq_postprocess('So the answer is (A).'), 'A')
         self.assertEqual(bbh_mcq_postprocess('(A)'), 'A')
