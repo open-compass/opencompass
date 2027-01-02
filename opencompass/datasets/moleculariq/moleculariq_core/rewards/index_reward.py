@@ -4,10 +4,35 @@ Ground truth is provided in the target dictionary - no recalculation.
 """
 
 import json
+import math
 import re
 from typing import Any, Dict, List, Optional, Union
 
 from ..properties import canonicalize_property_name
+
+
+def _to_non_negative_int(idx: Any) -> Optional[int]:
+    """Convert an index value to a non-negative int, rejecting bools and non-integers."""
+    if isinstance(idx, bool):
+        return None
+    if isinstance(idx, int):
+        return idx if idx >= 0 else None
+    if isinstance(idx, float):
+        if not math.isfinite(idx) or not idx.is_integer() or idx < 0:
+            return None
+        return int(idx)
+    return None
+
+
+def _clean_index_list(indices: List[Any]) -> Optional[List[int]]:
+    """Validate and deduplicate a list of non-negative integer indices."""
+    cleaned: List[int] = []
+    for idx in indices:
+        converted = _to_non_negative_int(idx)
+        if converted is None:
+            return None
+        cleaned.append(converted)
+    return sorted(set(cleaned))
 
 
 def parse_indices_string(s: str) -> Optional[List[int]]:
@@ -86,14 +111,10 @@ def _normalize_index_dict(
                 continue
             normalized[normalized_key] = parsed
         elif isinstance(indices, list):
-            cleaned = []
-            for idx in indices:
-                try:
-                    if isinstance(idx, (int, float)) and idx >= 0:
-                        cleaned.append(int(idx))
-                except (ValueError, TypeError):
-                    continue
-            normalized[normalized_key] = sorted(set(cleaned))
+            cleaned = _clean_index_list(indices)
+            if cleaned is None:
+                continue
+            normalized[normalized_key] = cleaned
     return normalized
 
 
@@ -253,14 +274,27 @@ def multi_index_identification_reward(
                 }
             )
 
-        # Filter out invalid indices
-        pred_set = set()
-        for idx in pred_indices:
-            try:
-                if isinstance(idx, (int, float)) and idx >= 0:
-                    pred_set.add(int(idx))
-            except (ValueError, TypeError):
-                continue
+        # Validate indices strictly (reject bools, non-integer floats, inf/nan)
+        cleaned_indices = _clean_index_list(pred_indices)
+        if cleaned_indices is None:
+            return (
+                0.0
+                if not return_details
+                else {
+                    "reward": 0.0,
+                    "details": {
+                        target_key: {
+                            "target": sorted(target_set),
+                            "predicted": None,
+                            "match": False,
+                        }
+                    },
+                    "matched": 0,
+                    "total": 1,
+                    "extra_predictions": {},
+                }
+            )
+        pred_set = set(cleaned_indices)
 
         match = pred_set == target_set
         reward = 1.0 if match else 0.0
