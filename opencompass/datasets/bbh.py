@@ -31,10 +31,24 @@ class BBHDataset(BaseDataset):
 
 @TEXT_POSTPROCESSORS.register_module('bbh-mcq')
 def bbh_mcq_postprocess(text: str) -> str:
-    ans = text
-    ans_line = ans.split('answer is ')
-    if len(ans_line) != 1:
-        ans = ans_line[1].strip()
+    # A model may continue the few-shot prompt with another question.
+    text = re.split(r'\n[ \t]*Q:', text.strip(), maxsplit=1)[0]
+    # A bare choice can introduce a justification. Leave prose such as
+    # "A Beautiful Mind (C)" to the parenthesized option search below.
+    # Ignore hypothetical/conditional clauses like "If the answer is A, ...".
+    matches = re.findall(
+        r'(?i:(?P<cond>\b(?:even\s+if|what\s+if|in\s+case|given\s+that'
+        r'|if|unless|whether|whenever|when|suppose|supposing'
+        r'|assuming|imagine|provided)\s+(?:the\s+)?answer\s+(?:is|was))'
+        r'|(?P<ans>answer\s+is))\b\s*(?::\s*)?(?:\*\*)?\(?([A-Z])\b'
+        r'(?=[ \t]*(?:$|[^\w \t]|(?i:because|since)\b))', text)
+    choices = [choice for cond, _, choice in matches if not cond]
+    if choices:
+        return choices[-1]
+
+    # Stop at the next "answer is " so later prose cannot override it.
+    ans_parts = text.split('answer is ', 2)
+    ans = (ans_parts[1] if len(ans_parts) > 1 else ans_parts[0]).strip()
     match = re.search(r'\(([A-Z])\)*', ans)
     if match:
         return match.group(1)
